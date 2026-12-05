@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import { drawPlan, drawProfile, drawSegmentElevation, drawSegmentPlan, drawSpanPlan, drawSpanProfile } from "@/lib/canvas/draw"
+import { drawPlan, drawProfile, drawSegmentPlan, drawSpanPlan, drawSpanProfile } from "@/lib/canvas/draw"
 import { importDxf } from "@/lib/geometry/dxf"
 import { importDwg } from "@/lib/geometry/dwg"
 import { controlLayoutForGroup } from "@/lib/control-layout"
@@ -58,33 +58,45 @@ import { ConstructionDeflectionTable } from "./ConstructionDeflectionTable"
 import { ControlLineGraph } from "./ControlLineGraph"
 import { ControlLineTable } from "./ControlLineTable"
 import { CASTING_TAB_LABELS, MAIN_MENU_LABELS, PREPARATION_TAB_LABELS, SURVEY_TAB_LABELS } from "@/lib/navigation"
+import { navigationAfterTransition, navAuthTransition } from "@/lib/auth-home-navigation"
+import { readNavigationState, writeNavigationState } from "@/lib/navigation-persistence"
 import { surveyChanged, type SurveyState } from "@/lib/survey-submission"
 import { formTravellerChanged, type FtState } from "@/lib/form-traveller"
 import { formTravellerChangeBlocked, type CastingApprovalState } from "@/lib/casting-approval"
 import { settingOutChanged } from "@/lib/setting-out"
+import { bcmLabelsFor, packagesFor, projectNames, scopeNotice } from "@/lib/project-scope"
 import { ProjectBar, type ProjectCatalogItem } from "./ProjectBar"
 import { ErectionSheetPanel } from "./ErectionSheetPanel"
 import { FormTravellerPanel } from "./FormTravellerPanel"
 import { SurveySubmissionPanel } from "./SurveySubmissionPanel"
+import { SegmentElevation } from "./SegmentElevation"
 import { SettingOutPanel } from "./SettingOutPanel"
+import { focusHomeLogin, HomeLoginPanel } from "@/components/auth/HomeLoginPanel"
+import { useAuth } from "@/components/auth/AuthProvider"
+import { UserMenu } from "@/components/auth/UserMenu"
+import { guardExport } from "@/lib/auth/export-guard"
 import { NumberCell, TextCell } from "./NumberCell"
 
 type Tab = "information" | "alignment" | "span" | "segment" | "deflection" | "control"
 type CastingTab = "setting-out" | "erection" | "form-traveller"
 
-const CASTING_TABS: { id: CastingTab; label: (typeof CASTING_TAB_LABELS)[number] }[] = [
-  { id: "setting-out", label: CASTING_TAB_LABELS[0] },
-  { id: "erection", label: CASTING_TAB_LABELS[1] },
-  { id: "form-traveller", label: CASTING_TAB_LABELS[2] },
+type CastingTabIconName = "map-pin" | "chart" | "settings"
+
+const CASTING_TABS: { id: CastingTab; label: (typeof CASTING_TAB_LABELS)[number]; icon: CastingTabIconName }[] = [
+  { id: "setting-out", label: CASTING_TAB_LABELS[0], icon: "map-pin" },
+  { id: "erection", label: CASTING_TAB_LABELS[1], icon: "chart" },
+  { id: "form-traveller", label: CASTING_TAB_LABELS[2], icon: "settings" },
 ]
 
-const PREPARATION_TABS: { id: Tab; label: string }[] = [
-  { id: "information", label: PREPARATION_TAB_LABELS[0] },
-  { id: "alignment", label: PREPARATION_TAB_LABELS[1] },
-  { id: "span", label: PREPARATION_TAB_LABELS[2] },
-  { id: "segment", label: PREPARATION_TAB_LABELS[3] },
-  { id: "deflection", label: PREPARATION_TAB_LABELS[4] },
-  { id: "control", label: PREPARATION_TAB_LABELS[5] },
+type PreparationTabIconName = "info" | "route" | "ruler" | "layers" | "chart" | "activity"
+
+const PREPARATION_TABS: { id: Tab; label: (typeof PREPARATION_TAB_LABELS)[number]; icon: PreparationTabIconName }[] = [
+  { id: "information", label: PREPARATION_TAB_LABELS[0], icon: "info" },
+  { id: "alignment", label: PREPARATION_TAB_LABELS[1], icon: "route" },
+  { id: "span", label: PREPARATION_TAB_LABELS[2], icon: "ruler" },
+  { id: "segment", label: PREPARATION_TAB_LABELS[3], icon: "layers" },
+  { id: "deflection", label: PREPARATION_TAB_LABELS[4], icon: "chart" },
+  { id: "control", label: PREPARATION_TAB_LABELS[5], icon: "activity" },
 ]
 type FitKey = "alignment" | "span" | "segment"
 type MainMenu = "geometry" | "preparation" | "data-manager" | "casting" | "cast-survey"
@@ -135,20 +147,6 @@ function segmentPlanBounds(layout: { segments?: Array<{ outline?: Array<{ east?:
   return boundsOf(points, 20)
 }
 
-function segmentElevationBounds(state: AppState, layout: { piers?: Array<{ station: number; z: number | null }>; startStation?: number; endStation?: number }) {
-  const ip1 = Number(state.span.ip1) || 0
-  const girderDepth = Number(state.info.girderDepth) > 1e-6 ? Number(state.info.girderDepth) : 2
-  const points: Array<{ x: number; y: number }> = []
-  const piers = (layout.piers || []).filter((pier): pier is { station: number; z: number } => Number.isFinite(pier.station) && pier.z != null && Number.isFinite(pier.z))
-  if (!piers.length) return boundsOf(points, 1)
-  const deckTop = piers.reduce((sum, pier) => sum + pier.z, 0) / piers.length
-  const start = layout.startStation ?? piers[0].station
-  const end = layout.endStation ?? piers[piers.length - 1].station
-  points.push({ x: ip1 + start, y: deckTop + 1 }, { x: ip1 + end, y: deckTop + 1 })
-  points.push({ x: ip1 + start, y: deckTop - girderDepth - 2 }, { x: ip1 + end, y: deckTop - girderDepth - 2 })
-  return boundsOf(points, 1)
-}
-
 function revertPoints(state: AppState): AppState {
   const length = picture(state).geom.length
   const count = state.horizontal.length
@@ -189,6 +187,82 @@ function revertPoints(state: AppState): AppState {
 
 function layoutForGroup(state: AppState, groupIndex: number) {
   return controlLayoutForGroup(state, groupIndex).layout
+}
+
+function PreparationTabIcon({ name }: { name: PreparationTabIconName }) {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      {name === "info" ? (
+        <>
+          <circle cx="12" cy="12" r="8.5" />
+          <path d="M12 10.5v6" />
+          <path d="M12 8.2h.01" />
+        </>
+      ) : null}
+      {name === "route" ? (
+        <>
+          <path d="M5 17c3.5-6 5.5-8 9.5-6s5 8 4.5 9" />
+          <circle cx="5" cy="17" r="1.6" />
+          <circle cx="19" cy="20" r="1.6" />
+        </>
+      ) : null}
+      {name === "ruler" ? (
+        <>
+          <path d="M4 7.5h16v9H4z" />
+          <path d="M7 10v4M10 10v4M13 10v4M16 10v4" />
+        </>
+      ) : null}
+      {name === "layers" ? (
+        <>
+          <path d="M5 8.5l7-3.5 7 3.5-7 3.5z" />
+          <path d="M5 14l7 3.5 7-3.5" />
+        </>
+      ) : null}
+      {name === "chart" ? (
+        <>
+          <path d="M4 19V5" />
+          <path d="M4 19h16" />
+          <path d="M8 16v-5" />
+          <path d="M12 16V9" />
+          <path d="M16 16v-3" />
+        </>
+      ) : null}
+      {name === "activity" ? (
+        <>
+          <path d="M4 14l3.2-6 2.8 10 3.6-14 4 16 3.4-12" />
+        </>
+      ) : null}
+    </svg>
+  )
+}
+
+function CastingTabIcon({ name }: { name: CastingTabIconName }) {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      {name === "map-pin" ? (
+        <>
+          <path d="M12 21s6-5.2 6-11a6 6 0 1 0-12 0c0 5.8 6 11 6 11z" />
+          <circle cx="12" cy="10" r="2.2" />
+        </>
+      ) : null}
+      {name === "chart" ? (
+        <>
+          <path d="M4 19V5" />
+          <path d="M4 19h16" />
+          <path d="M8 16v-5" />
+          <path d="M12 16V9" />
+          <path d="M16 16v-3" />
+        </>
+      ) : null}
+      {name === "settings" ? (
+        <>
+          <circle cx="12" cy="12" r="2.8" />
+          <path d="M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21" />
+          <path d="M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M5.6 18.4l1.6-1.6M16.8 7.2l1.6-1.6" />
+        </>
+      ) : null}
+    </svg>
+  )
 }
 
 function MenuIcon({ name }: { name: "bridge" | "data" | "prep" | "cast" | "survey" }) {
@@ -238,10 +312,16 @@ function MenuIcon({ name }: { name: "bridge" | "data" | "prep" | "cast" | "surve
 }
 
 export function GeometryApp() {
+  const auth = useAuth()
   const [state, setState] = useState<AppState | null>(null)
   const [approved, setApproved] = useState<AppState | null>(null)
   const [remoteNote, setRemoteNote] = useState("")
   const [catalog, setCatalog] = useState<ProjectCatalogItem[]>([])
+  const [catalogReady, setCatalogReady] = useState(false)
+  const [scopeProject, setScopeProject] = useState("")
+  const [scopePackage, setScopePackage] = useState("")
+  const [scopeBcm, setScopeBcm] = useState<number | null>(null)
+  const [pendingId, setPendingId] = useState("")
   const [openDialog, setOpenDialog] = useState(false)
   const [createDialog, setCreateDialog] = useState(false)
   const [confirmSwitch, setConfirmSwitch] = useState(false)
@@ -249,7 +329,9 @@ export function GeometryApp() {
   const [createPackage, setCreatePackage] = useState("")
   const [dialogNote, setDialogNote] = useState("")
   const pendingSwitch = useRef<(() => void) | null>(null)
-  const [mainMenu, setMainMenu] = useState<MainMenu>("preparation")
+  const hadUserRef = useRef<boolean | null>(null)
+  const [navReady, setNavReady] = useState(false)
+  const [mainMenu, setMainMenu] = useState<MainMenu>("geometry")
   const [tab, setTab] = useState<Tab>("alignment")
   const [castingTab, setCastingTab] = useState<CastingTab>("setting-out")
   const [mode, setMode] = useState("ip")
@@ -260,7 +342,6 @@ export function GeometryApp() {
   const spanPlanRef = useRef<CanvasHandle>(null)
   const spanProfileRef = useRef<CanvasHandle>(null)
   const segmentPlanRef = useRef<CanvasHandle>(null)
-  const segmentElevRef = useRef<CanvasHandle>(null)
   const fit = useRef<Record<FitKey, boolean>>({ alignment: true, span: false, segment: false })
   const fileRef = useRef<HTMLInputElement>(null)
   const stateRef = useRef(state)
@@ -268,6 +349,40 @@ export function GeometryApp() {
   const savedAtRef = useRef("")
   stateRef.current = state
   approvedRef.current = approved
+
+  useEffect(() => {
+    if (!auth.ready) return
+    const hasUser = Boolean(auth.user)
+    const transition = navAuthTransition(hadUserRef.current, hasUser)
+    const nextNav = navigationAfterTransition(transition, readNavigationState())
+    if (transition === "reset-home") {
+      setMainMenu("geometry")
+      setTab(nextNav.preparationTab)
+      setCastingTab(nextNav.castingTab)
+      writeNavigationState(nextNav)
+      if (hadUserRef.current === true && !hasUser) {
+        setState(null)
+        setApproved(null)
+        setCatalog([])
+        setCatalogReady(false)
+        setScopeProject("")
+        setScopePackage("")
+        setScopeBcm(null)
+        setRemoteNote("")
+      }
+    } else if (transition === "restore-saved") {
+      setMainMenu(nextNav.mainMenu)
+      setTab(nextNav.preparationTab)
+      setCastingTab(nextNav.castingTab)
+    }
+    hadUserRef.current = hasUser
+    setNavReady(true)
+  }, [auth.ready, auth.user])
+
+  useEffect(() => {
+    if (!navReady || !auth.user) return
+    writeNavigationState({ mainMenu, preparationTab: tab, castingTab })
+  }, [navReady, auth.user, mainMenu, tab, castingTab])
 
   const takeShared = (incoming: AppState, savedAt: string) => {
     const current = stateRef.current
@@ -290,6 +405,7 @@ export function GeometryApp() {
   }
 
   useEffect(() => {
+    if (!auth.ready || !auth.user) return
     let cancel = false
     loadSharedSnapshot().then(async (snapshot) => {
       const loaded = snapshot?.state ?? (await loadProject())
@@ -302,13 +418,23 @@ export function GeometryApp() {
       approvedRef.current = saved
       setApproved(saved)
       setState(structuredClone(loaded))
+      const openedLabels = bcmLabelsFor(loaded)
+      setScopeProject(loaded.info.projectName || "")
+      setScopePackage(loaded.info.packageName || "")
+      setScopeBcm(openedLabels.length ? Math.min(loaded.settingOut?.group || loaded.surveys?.group || 0, openedLabels.length - 1) : null)
+    })
+    void listSharedProjects().then((projects) => {
+      if (cancel) return
+      setCatalog(projects)
+      setCatalogReady(true)
     })
     return () => {
       cancel = true
     }
-  }, [])
+  }, [auth.ready, auth.user])
 
   useEffect(() => {
+    if (!auth.user) return
     const pull = () => {
       loadSharedSnapshot().then((snapshot) => {
         const openId = approvedRef.current?.projectId
@@ -319,9 +445,10 @@ export function GeometryApp() {
     }
     window.addEventListener("focus", pull)
     return () => window.removeEventListener("focus", pull)
-  }, [])
+  }, [auth.user])
 
   useEffect(() => {
+    if (!auth.user) return
     const onStorage = (event: StorageEvent) => {
       const current = stateRef.current
       const saved = approvedRef.current
@@ -346,7 +473,7 @@ export function GeometryApp() {
     }
     window.addEventListener("storage", onStorage)
     return () => window.removeEventListener("storage", onStorage)
-  }, [])
+  }, [auth.user])
 
   useEffect(() => {
     const current = approvedRef.current
@@ -381,15 +508,99 @@ export function GeometryApp() {
       const methodB = layoutForGroup(current, selectedIndex)
       if (fit.current.segment) {
         segmentPlanRef.current?.fit(segmentPlanBounds(methodB))
-        segmentElevRef.current?.fit(segmentElevationBounds(current, methodB))
         fit.current.segment = false
       }
       segmentPlanRef.current?.draw()
-      segmentElevRef.current?.draw()
     }
   }, [approved, mainMenu, tab, paint, state?.segment.group])
 
-  if (!state || !approved) return <div id="app" />
+  if (!auth.ready) return <div id="app" style={{ visibility: "hidden" }} aria-busy="true" />
+
+  if (!auth.user) {
+    const requireAuth = () => {
+      setMainMenu("geometry")
+      focusHomeLogin()
+    }
+    return (
+      <div id="app" className="guest-mode" style={navReady ? undefined : { visibility: "hidden" }}>
+        <header className="menubar">
+          <div className="menubar-tabs">
+            <button className="menu active" type="button" onClick={() => setMainMenu("geometry")}>
+              <MenuIcon name="bridge" />
+              {MAIN_MENU_LABELS[0]}
+            </button>
+            <button className="menu" type="button" disabled title="This opens after an alignment is stored">
+              <MenuIcon name="data" />
+              {MAIN_MENU_LABELS[1]}
+            </button>
+            <button className="menu" type="button" onClick={requireAuth}>
+              <MenuIcon name="prep" />
+              {MAIN_MENU_LABELS[2]}
+            </button>
+            <button className="menu" type="button" onClick={requireAuth}>
+              <MenuIcon name="cast" />
+              {MAIN_MENU_LABELS[3]}
+            </button>
+            <button className="menu" type="button" onClick={requireAuth}>
+              <MenuIcon name="survey" />
+              {MAIN_MENU_LABELS[4]}
+            </button>
+          </div>
+        </header>
+        <section className="page home-screen">
+          <header className="home-hero">
+            <h1>BC Geometry Control</h1>
+            <p className="home-subtitle">Balanced Cantilever Bridge Geometry Control System</p>
+            <p className="home-tagline">From Design Geometry to Construction Accuracy</p>
+          </header>
+          <div className="home-showcase home-showcase-with-login">
+            <div className="home-bridge-card">
+              <div className="bridge-image-container">
+                <img src="/bc-bridge-form-traveller.png" alt="Balanced cantilever bridge with a form traveller on each side of the deck." />
+              </div>
+            </div>
+            <HomeLoginPanel />
+          </div>
+          <div className="home-workflows" aria-label="Application workflows">
+            <button type="button" className="home-workflow-card" onClick={requireAuth}>
+              <span className="home-workflow-icon" aria-hidden="true">
+                <MenuIcon name="prep" />
+              </span>
+              <span className="home-workflow-title">Preparation for Casting</span>
+              <span className="home-workflow-desc">Alignment, Spans, Segments &amp; Control Lines</span>
+            </button>
+            <button type="button" className="home-workflow-card" onClick={requireAuth}>
+              <span className="home-workflow-icon" aria-hidden="true">
+                <MenuIcon name="cast" />
+              </span>
+              <span className="home-workflow-title">Casting Control</span>
+              <span className="home-workflow-desc">Setting-Out, Erection Control &amp; F/T Approval</span>
+            </button>
+            <button type="button" className="home-workflow-card" onClick={requireAuth}>
+              <span className="home-workflow-icon" aria-hidden="true">
+                <MenuIcon name="survey" />
+              </span>
+              <span className="home-workflow-title">Cast &amp; Survey</span>
+              <span className="home-workflow-desc">Survey Submission &amp; Construction Monitoring</span>
+            </button>
+          </div>
+          <footer className="home-footer">
+            <p className="home-footer-company">ENVICO CONSULTANTS CO., LTD.</p>
+            <p>Developed by Dr. Agha Intizar Mehdi</p>
+            <p>© 2026 ENVICO CONSULTANTS CO., LTD. All rights reserved.</p>
+            <p>
+              Website:{" "}
+              <a href="http://envico.biz/e/" target="_blank" rel="noopener noreferrer">
+                http://envico.biz/e/
+              </a>
+            </p>
+          </footer>
+        </section>
+      </div>
+    )
+  }
+
+  if (!state || !approved) return <div id="app" style={navReady ? undefined : { visibility: "hidden" }} aria-busy="true" />
   const view = picture(approved)
   const form = picture(state)
   const methodBApproved = layoutForGroup(approved, form.groupIndex)
@@ -417,6 +628,7 @@ export function GeometryApp() {
             type="checkbox"
             aria-label={`First ${nodeLabels[index] || index + 1}`}
             checked={isFirst}
+            disabled={!canEdit}
             onClick={(event) => event.stopPropagation()}
             onChange={(event) => change(setNodeReference(state, index, { first: event.target.checked }), undefined, "segment")}
           />
@@ -425,7 +637,7 @@ export function GeometryApp() {
           <select
             className="reference-node"
             aria-label={`Reference for ${nodeLabels[index] || index + 1}`}
-            disabled={isFirst}
+            disabled={!canEdit || isFirst}
             value={isFirst ? id : assigned}
             onClick={(event) => event.stopPropagation()}
             onChange={(event) => change(setNodeReference(state, index, { assign: event.target.value }), undefined, "segment")}
@@ -492,11 +704,25 @@ export function GeometryApp() {
     state.controlLine?.byGroup?.[controlReference.bcmKey],
     approved.controlLine?.byGroup?.[controlReference.bcmKey],
   )
-  const change = (next: AppState, refit?: FitKey, _store?: "info" | "segment") => {
+  const canEdit = auth.showEngineeringActions
+  const setViewState = (next: AppState, refit?: FitKey) => {
     if (refit) fit.current[refit] = true
     setState({ ...next, applyNote: "" })
   }
+  const change = (next: AppState, refit?: FitKey, _store?: "info" | "segment") => {
+    if (!canEdit) return
+    setViewState(next, refit)
+  }
+  const panelState = (next: AppState) => {
+    if (canEdit) change(next)
+    else setViewState(next)
+  }
   const commitProject = async (after?: () => void) => {
+    if (auth.engineeringReadOnly) {
+      const draft = stateRef.current
+      if (draft) setState({ ...draft, applyNote: "Your role cannot apply engineering changes." })
+      return
+    }
     const draft = stateRef.current
     const stored = approvedRef.current
     if (!draft || !stored) return
@@ -516,12 +742,18 @@ export function GeometryApp() {
     setApproved(next)
     persist(next)
     setState(structuredClone(next))
+    setScopeProject(next.info.projectName || "")
+    setScopePackage(next.info.packageName || "")
+    void listSharedProjects().then(setCatalog)
     setRemoteNote("")
     fit.current = { alignment: true, span: true, segment: true }
     setPaint((count) => count + 1)
     after?.()
   }
   const commitSurvey = async (surveys: SurveyState) => {
+    if (!auth.canSubmitSurvey && !auth.canCancelSurvey) {
+      return { ok: false, message: "Your role cannot save survey data." }
+    }
     const draft = stateRef.current
     const stored = approvedRef.current
     if (!draft || !stored) return { ok: false, message: "The survey could not be saved." }
@@ -541,6 +773,7 @@ export function GeometryApp() {
     return { ok: true, message: "" }
   }
   const commitFormTraveller = async (formTraveller: FtState) => {
+    if (auth.engineeringReadOnly) return { ok: false, message: "Your role cannot save F/T settings." }
     const draft = stateRef.current
     const stored = approvedRef.current
     if (!draft || !stored) return { ok: false, message: "The F/T setting could not be saved." }
@@ -562,6 +795,7 @@ export function GeometryApp() {
     return { ok: true, message: "" }
   }
   const commitCastingApproval = async (castingApproval: CastingApprovalState) => {
+    if (auth.engineeringReadOnly) return { ok: false as const, message: "Your role cannot change casting approvals.", state: null }
     const draft = stateRef.current
     const stored = approvedRef.current
     if (!draft || !stored) return { ok: false as const, message: "The casting approval could not be saved.", state: null }
@@ -673,7 +907,7 @@ export function GeometryApp() {
     labels.push(`${view.laid.piers[index].name} to ${end.name}`)
   }
   if (!labels.length) labels.push("No piers")
-  const adoptProject = (next: AppState, savedAt: string) => {
+  const adoptProject = (next: AppState, savedAt: string, bcm?: number | null) => {
     persist(next)
     savedAtRef.current = savedAt
     const saved = structuredClone(next)
@@ -683,6 +917,13 @@ export function GeometryApp() {
     setRemoteNote("")
     fit.current = { alignment: true, span: true, segment: true }
     setPaint((count) => count + 1)
+    const openedLabels = bcmLabelsFor(next)
+    setScopeProject(next.info.projectName || "")
+    setScopePackage(next.info.packageName || "")
+    const storedBcm = openedLabels.length ? Math.min(next.settingOut?.group || next.surveys?.group || 0, openedLabels.length - 1) : null
+    setScopeBcm(bcm === undefined ? storedBcm : bcm != null && bcm >= 0 && bcm < openedLabels.length ? bcm : null)
+    setPendingId("")
+    void listSharedProjects().then(setCatalog)
   }
   const guardSwitch = (action: () => void) => {
     const draft = stateRef.current
@@ -704,6 +945,7 @@ export function GeometryApp() {
     })
   }
   const showCreate = () => {
+    if (!auth.canCreateProjects) return
     guardSwitch(() => {
       setDialogNote("")
       setCreateName("")
@@ -733,9 +975,99 @@ export function GeometryApp() {
       setDialogNote("")
     })
   }
+  const scopePackages = packagesFor(catalog, scopeProject)
+  const scopeRecord = scopePackages.find((item) => item.packageName === scopePackage)
+  const scopeMatched = Boolean(scopeRecord && approved.projectId === scopeRecord.id)
+  const scopeBcmLabels = scopeMatched ? bcmLabelsFor(approved) : []
+  const selectionNotice = scopeNotice({
+    catalogReady,
+    projectCount: catalog.length,
+    projectName: scopeProject,
+    projectAvailable: projectNames(catalog).includes(scopeProject),
+    packageName: scopePackage,
+    bcmCount: scopeBcmLabels.length,
+    bcmSelected: scopeBcm != null && scopeBcm >= 0 && scopeBcm < scopeBcmLabels.length,
+    pending: pendingId !== "" && approved.projectId !== pendingId,
+  })
+  const selectScopeProject = (name: string) => {
+    guardSwitch(() => {
+      setScopeProject(name)
+      setScopeBcm(null)
+      const kept = packagesFor(catalog, name).find((item) => item.packageName === scopePackage)
+      if (!kept) {
+        setScopePackage("")
+        setPendingId("")
+        return
+      }
+      if (kept.id === approved.projectId) {
+        setPendingId("")
+        return
+      }
+      setPendingId(kept.id)
+      void openSharedProject(kept.id).then((loaded) => {
+        if (!loaded) {
+          setPendingId("")
+          setDialogNote("That project could not be opened.")
+          return
+        }
+        adoptProject(loaded.state, loaded.savedAt, null)
+      })
+    })
+  }
+  const selectScopePackage = (packageName: string) => {
+    guardSwitch(() => {
+      const match = packagesFor(catalog, scopeProject).find((item) => item.packageName === packageName)
+      if (!match) return
+      const previous = scopeBcm != null ? (scopeMatched ? bcmLabelsFor(approved)[scopeBcm] || "" : "") : ""
+      setScopePackage(packageName)
+      setScopeBcm(null)
+      if (match.id === approved.projectId) {
+        const nextLabels = bcmLabelsFor(approved)
+        const index = previous ? nextLabels.indexOf(previous) : -1
+        setScopeBcm(index >= 0 ? index : null)
+        setPendingId("")
+        return
+      }
+      setPendingId(match.id)
+      void openSharedProject(match.id).then((loaded) => {
+        if (!loaded) {
+          setPendingId("")
+          setDialogNote("That project could not be opened.")
+          return
+        }
+        const nextLabels = bcmLabelsFor(loaded.state)
+        const index = previous ? nextLabels.indexOf(previous) : -1
+        adoptProject(loaded.state, loaded.savedAt, index >= 0 ? index : null)
+      })
+    })
+  }
+  const selectScopeBcm = (index: number) => {
+    if (!scopeMatched || !Number.isInteger(index) || index < 0 || index >= scopeBcmLabels.length) return
+    setScopeBcm(index)
+  }
+  const selection = {
+    catalog,
+    projectName: scopeProject,
+    packageName: scopePackage,
+    bcmIndex: scopeBcm,
+    bcmLabels: scopeBcmLabels,
+    notice: selectionNotice,
+    onProject: selectScopeProject,
+    onPackage: selectScopePackage,
+    onBcm: selectScopeBcm,
+  }
+  const layoutLabels = selectionNotice ? scopeBcmLabels : bcmLabelsFor(approved)
+  const scopeKey = `${approved.projectId}:${scopePackage}:${scopeBcm ?? "none"}`
   return (
-    <div id="app">
+    <div
+      id="app"
+      className={
+        auth.engineeringViewOnly ? (auth.isSurveyor ? "viewer-mode surveyor-mode" : "viewer-mode") : undefined
+      }
+      style={navReady ? undefined : { visibility: "hidden" }}
+    >
       <header className="menubar">
+        <div className="menubar-tabs">
         <button
           className={mainMenu === "geometry" ? "menu active" : "menu"}
           type="button"
@@ -772,13 +1104,15 @@ export function GeometryApp() {
           <MenuIcon name="survey" />
           {MAIN_MENU_LABELS[4]}
         </button>
+        </div>
+        <UserMenu />
       </header>
       {mainMenu === "preparation" || mainMenu === "casting" || mainMenu === "cast-survey" ? (
         <ProjectBar
           variant={mainMenu === "cast-survey" ? "survey" : undefined}
           title={SURVEY_TAB_LABELS[0]}
-          projectName={approved.info.projectName || "Untitled"}
-          packageName={approved.info.packageName || ""}
+          projectName={mainMenu === "preparation" ? approved.info.projectName || "Untitled" : scopeProject || "Untitled"}
+          packageName={mainMenu === "preparation" ? approved.info.packageName || "" : scopePackage}
           catalog={catalog}
           note={dialogNote}
           open={openDialog}
@@ -807,43 +1141,100 @@ export function GeometryApp() {
             setConfirmSwitch(false)
             action?.()
           }}
+          showActions={mainMenu === "preparation"}
+          allowCreate={auth.canCreateProjects}
         />
       ) : null}
       {mainMenu === "casting" ? (
-        <nav className="tabs">
-          {CASTING_TABS.map(({ id, label }) => (
-            <button key={id} type="button" className={castingTab === id ? "active" : undefined} onClick={() => setCastingTab(id)}>
-              {label}
+        <nav className="casting-tabs" aria-label="Casting Control">
+          {CASTING_TABS.map(({ id, label, icon }) => (
+            <button
+              key={id}
+              type="button"
+              className={castingTab === id ? "active" : undefined}
+              aria-current={castingTab === id ? "page" : undefined}
+              onClick={() => setCastingTab(id)}
+            >
+              <CastingTabIcon name={icon} />
+              <span>{label}</span>
             </button>
           ))}
         </nav>
       ) : null}
       {mainMenu === "preparation" ? (
-        <nav className="tabs">
-          {PREPARATION_TABS.map(({ id, label }) => (
-            <button key={id} type="button" className={tab === id ? "active" : undefined} onClick={() => show(id)}>
-              {label}
+        <nav className="preparation-tabs" aria-label="Preparation for Casting">
+          {PREPARATION_TABS.map(({ id, label, icon }) => (
+            <button
+              key={id}
+              type="button"
+              className={tab === id ? "active" : undefined}
+              aria-current={tab === id ? "page" : undefined}
+              onClick={() => show(id)}
+            >
+              <PreparationTabIcon name={icon} />
+              <span>{label}</span>
             </button>
           ))}
         </nav>
       ) : null}
 
       <section className="page home-screen" hidden={mainMenu !== "geometry"}>
-        <h1>BC Geometry Control</h1>
-        <p>Balanced Cantilever Bridge Geometry Control System</p>
-        <div className="bridge-image-container">
-          <img src="/bc-bridge-form-traveller.png" alt="Balanced cantilever bridge with a form traveller on each side of the deck." />
+        <header className="home-hero">
+          <h1>BC Geometry Control</h1>
+          <p className="home-subtitle">Balanced Cantilever Bridge Geometry Control System</p>
+          <p className="home-tagline">From Design Geometry to Construction Accuracy</p>
+        </header>
+        <div className="home-showcase">
+          <div className="home-bridge-card">
+            <div className="bridge-image-container">
+              <img src="/bc-bridge-form-traveller.png" alt="Balanced cantilever bridge with a form traveller on each side of the deck." />
+            </div>
+          </div>
         </div>
+        <div className="home-workflows" aria-label="Application workflows">
+          <button type="button" className="home-workflow-card" onClick={() => setMainMenu("preparation")}>
+            <span className="home-workflow-icon" aria-hidden="true">
+              <MenuIcon name="prep" />
+            </span>
+            <span className="home-workflow-title">Preparation for Casting</span>
+            <span className="home-workflow-desc">Alignment, Spans, Segments &amp; Control Lines</span>
+          </button>
+          <button type="button" className="home-workflow-card" onClick={() => setMainMenu("casting")}>
+            <span className="home-workflow-icon" aria-hidden="true">
+              <MenuIcon name="cast" />
+            </span>
+            <span className="home-workflow-title">Casting Control</span>
+            <span className="home-workflow-desc">Setting-Out, Erection Control &amp; F/T Approval</span>
+          </button>
+          <button type="button" className="home-workflow-card" onClick={() => setMainMenu("cast-survey")}>
+            <span className="home-workflow-icon" aria-hidden="true">
+              <MenuIcon name="survey" />
+            </span>
+            <span className="home-workflow-title">Cast &amp; Survey</span>
+            <span className="home-workflow-desc">Survey Submission &amp; Construction Monitoring</span>
+          </button>
+        </div>
+        <footer className="home-footer">
+          <p className="home-footer-company">ENVICO CONSULTANTS CO., LTD.</p>
+          <p>Developed by Dr. Agha Intizar Mehdi</p>
+          <p>© 2026 ENVICO CONSULTANTS CO., LTD. All rights reserved.</p>
+          <p>
+            Website:{" "}
+            <a href="http://envico.biz/e/" target="_blank" rel="noopener noreferrer">
+              http://envico.biz/e/
+            </a>
+          </p>
+        </footer>
       </section>
 
       <section className="page" hidden={mainMenu !== "preparation" || tab !== "information"}>
         <form className="form" onSubmit={(event) => event.preventDefault()}>
           <label htmlFor="project-name">Project Name</label>
-          <input id="project-name" value={state.info.projectName} onChange={(event) => change({ ...state, info: { ...state.info, projectName: event.currentTarget.value } })} />
+          <input id="project-name" readOnly={!canEdit} value={state.info.projectName} onChange={(event) => change({ ...state, info: { ...state.info, projectName: event.currentTarget.value } })} />
           <label htmlFor="package-name">Package Name</label>
-          <input id="package-name" value={state.info.packageName} onChange={(event) => change({ ...state, info: { ...state.info, packageName: event.currentTarget.value } })} />
+          <input id="package-name" readOnly={!canEdit} value={state.info.packageName} onChange={(event) => change({ ...state, info: { ...state.info, packageName: event.currentTarget.value } })} />
           <label htmlFor="description">Description</label>
-          <input id="description" value={state.info.description} onChange={(event) => change({ ...state, info: { ...state.info, description: event.currentTarget.value } })} />
+          <input id="description" readOnly={!canEdit} value={state.info.description} onChange={(event) => change({ ...state, info: { ...state.info, description: event.currentTarget.value } })} />
           <h2>Casting constants</h2>
           {(
             [
@@ -858,6 +1249,7 @@ export function GeometryApp() {
               <input
                 id={id}
                 inputMode="decimal"
+                readOnly={!canEdit}
                 value={String(state.info[key] ?? "")}
                 onChange={(event) => {
                   const n = readNumber(event.currentTarget.value)
@@ -867,10 +1259,12 @@ export function GeometryApp() {
               />
             </span>
           ))}
-          <div className="apply-bar">
-            <button type="button" onClick={() => { void commitProject() }}>Apply</button>
-            <span className={unsaved && tab === "information" ? "save-state unsaved" : "save-state"}>{unsaved && tab === "information" ? "Unsaved changes" : "Saved"}</span>
-          </div>
+          {canEdit ? (
+            <div className="apply-bar">
+              <button type="button" onClick={() => { void commitProject() }}>Apply</button>
+              <span className={unsaved && tab === "information" ? "save-state unsaved" : "save-state"}>{unsaved && tab === "information" ? "Unsaved changes" : "Saved"}</span>
+            </div>
+          ) : null}
         </form>
       </section>
 
@@ -878,7 +1272,7 @@ export function GeometryApp() {
         <div className="align">
           <div className="pane">
             <div className="tools">
-              <button type="button" onClick={() => fileRef.current?.click()}>Import DWG / DXF</button>
+              {canEdit ? <button type="button" onClick={() => fileRef.current?.click()}>Import DWG / DXF</button> : null}
               <input
                 ref={fileRef}
                 type="file"
@@ -908,43 +1302,45 @@ export function GeometryApp() {
               />
               <span className="note">The alignment layer should be named geocon. DWG and DXF are read in this browser.</span>
             </div>
-            <div className="mode">
-              <label><input type="radio" name="mode" value="ip" checked={mode === "ip"} onChange={() => setMode("ip")} /> Intersection Point (IP)</label>
-              <label>
-                <input
-                  type="radio"
-                  name="mode"
-                  value="line"
-                  checked={mode === "line"}
-                  onChange={() => {
-                    setMode("line")
-                    if (stateRef.current) change({ ...stateRef.current, importWarnings: ["Line and Arc import reads the DXF centerline and fills this intersection-point table."] })
-                  }}
-                /> Line and Arc
-              </label>
-              <button type="button" onClick={() => stateRef.current && change(revertPoints(stateRef.current), "alignment")}>Revert Point</button>
-            </div>
-            <div className="table-head">
+            {canEdit ? (
+              <div className="mode">
+                <label><input type="radio" name="mode" value="ip" checked={mode === "ip"} onChange={() => setMode("ip")} /> Intersection Point (IP)</label>
+                <label>
+                  <input
+                    type="radio"
+                    name="mode"
+                    value="line"
+                    checked={mode === "line"}
+                    onChange={() => {
+                      setMode("line")
+                      if (stateRef.current) change({ ...stateRef.current, importWarnings: ["Line and Arc import reads the DXF centerline and fills this intersection-point table."] })
+                    }}
+                  /> Line and Arc
+                </label>
+                <button type="button" onClick={() => stateRef.current && change(revertPoints(stateRef.current), "alignment")}>Revert Point</button>
+              </div>
+            ) : null}
+            <div className="align-table-title">
               <h2>Horizontal Alignment</h2>
-              <label className="circles"><input type="checkbox" checked={state.showCircles} onChange={(event) => change({ ...state, showCircles: event.target.checked })} /> Curve circles</label>
-              <button type="button" onClick={() => change(addHorizontal(state), "alignment")}>Add</button>
-              <button type="button" onClick={() => state.horizontal.length > 2 && change(removeAt(state, "horizontal", state.selectedH), "alignment")}>Delete</button>
+              <label className="circles"><input type="checkbox" disabled={!canEdit} checked={state.showCircles} onChange={(event) => change({ ...state, showCircles: event.target.checked })} /> Curve circles</label>
+              {canEdit ? <button type="button" className="align-add" onClick={() => change(addHorizontal(state), "alignment")}>Add</button> : null}
+              {canEdit ? <button type="button" className="align-delete" onClick={() => state.horizontal.length > 2 && change(removeAt(state, "horizontal", state.selectedH), "alignment")}>Delete</button> : null}
             </div>
-            <div className="table-wrap">
+            <div className="table-wrap align-data-table">
               <table>
                 <thead>
                   <tr><th className="idx">#</th><th>X</th><th>Y</th><th>R</th><th>Center X</th><th>Center Y</th></tr>
                 </thead>
                 <tbody>
                   {state.horizontal.map((point, index) => (
-                    <tr key={index} className={index === state.selectedH ? "selected" : undefined} onClick={() => change({ ...state, selectedH: index })}>
+                    <tr key={index} className={index === state.selectedH ? "selected" : undefined} onClick={() => setViewState({ ...state, selectedH: index })}>
                       <td className="idx">{index + 1}</td>
                       {(["x", "y"] as const).map((field) => (
-                        <td key={field}><NumberCell value={point[field]} digits={4} empty="keep" onValue={(value) => change(setPoint(state, index, field, value))} /></td>
+                        <td key={field}><NumberCell readOnly={!canEdit} value={point[field]} digits={4} empty="keep" onValue={(value) => change(setPoint(state, index, field, value))} /></td>
                       ))}
-                      <td><NumberCell value={point.r || 0} digits={4} empty="zero" min0 onValue={(value) => change(setPoint(state, index, "r", value))} /></td>
+                      <td><NumberCell readOnly={!canEdit} value={point.r || 0} digits={4} empty="zero" min0 onValue={(value) => change(setPoint(state, index, "r", value))} /></td>
                       {(["cx", "cy"] as const).map((field) => (
-                        <td key={field}><NumberCell value={point[field] || 0} digits={4} empty="zero" onValue={(value) => change(setPoint(state, index, field, value))} /></td>
+                        <td key={field}><NumberCell readOnly={!canEdit} value={point[field] || 0} digits={4} empty="zero" onValue={(value) => change(setPoint(state, index, field, value))} /></td>
                       ))}
                     </tr>
                   ))}
@@ -969,24 +1365,24 @@ export function GeometryApp() {
             />
           </div>
           <div className="pane">
-            <div className="table-head">
+            <div className="align-table-title">
               <h2>Vertical Alignment</h2>
-              <button type="button" onClick={() => change(addVertical(state), "alignment")}>Add</button>
-              <button type="button" onClick={() => state.vertical.length > 2 && change(removeAt(state, "vertical", state.selectedV), "alignment")}>Delete</button>
+              {canEdit ? <button type="button" className="align-add" onClick={() => change(addVertical(state), "alignment")}>Add</button> : null}
+              {canEdit ? <button type="button" className="align-delete" onClick={() => state.vertical.length > 2 && change(removeAt(state, "vertical", state.selectedV), "alignment")}>Delete</button> : null}
             </div>
-            <div className="table-wrap">
+            <div className="table-wrap align-data-table">
               <table>
                 <thead>
                   <tr><th className="idx">#</th><th>Station</th><th>Level</th><th>LVC</th></tr>
                 </thead>
                 <tbody>
                   {state.vertical.map((point, index) => (
-                    <tr key={index} className={index === state.selectedV ? "selected" : undefined} onClick={() => change({ ...state, selectedV: index })}>
+                    <tr key={index} className={index === state.selectedV ? "selected" : undefined} onClick={() => setViewState({ ...state, selectedV: index })}>
                       <td className="idx">{index + 1}</td>
                       {(["station", "level"] as const).map((field) => (
-                        <td key={field}><NumberCell value={point[field]} digits={4} empty="keep" onValue={(value) => change(setVertical(state, index, field, value))} /></td>
+                        <td key={field}><NumberCell readOnly={!canEdit} value={point[field]} digits={4} empty="keep" onValue={(value) => change(setVertical(state, index, field, value))} /></td>
                       ))}
-                      <td><NumberCell value={point.lvc || 0} digits={4} empty="zero" min0 onValue={(value) => change(setVertical(state, index, "lvc", value))} /></td>
+                      <td><NumberCell readOnly={!canEdit} value={point.lvc || 0} digits={4} empty="zero" min0 onValue={(value) => change(setVertical(state, index, "lvc", value))} /></td>
                     </tr>
                   ))}
                 </tbody>
@@ -1012,20 +1408,22 @@ export function GeometryApp() {
               }}
             />
           </div>
-          <div className="apply-bar">
-            <button
-              type="button"
-              onClick={() => {
-                void commitProject(() => {
-                  fit.current.span = true
-                  setTab("span")
-                })
-              }}
-            >
-              Apply
-            </button>
-            <span className={unsaved && tab === "alignment" ? "save-state unsaved" : "save-state"}>{unsaved && tab === "alignment" ? "Unsaved changes" : "Saved"}</span>
-          </div>
+          {canEdit ? (
+            <div className="apply-bar">
+              <button
+                type="button"
+                onClick={() => {
+                  void commitProject(() => {
+                    fit.current.span = true
+                    setTab("span")
+                  })
+                }}
+              >
+                Apply
+              </button>
+              <span className={unsaved && tab === "alignment" ? "save-state unsaved" : "save-state"}>{unsaved && tab === "alignment" ? "Unsaved changes" : "Saved"}</span>
+            </div>
+          ) : null}
         </div>
       </section>
 
@@ -1034,23 +1432,23 @@ export function GeometryApp() {
           <div className="pane span-form">
             <div className="span-fields">
               <label htmlFor="span-offset">Offset from Align (m)</label>
-              <NumberCell id="span-offset" value={state.span.offset} digits={3} empty="keep" onValue={(offset) => change({ ...state, span: { ...state.span, offset } })} />
+              <NumberCell readOnly={!canEdit} id="span-offset" value={state.span.offset} digits={3} empty="keep" onValue={(offset) => change({ ...state, span: { ...state.span, offset } })} />
               <label htmlFor="span-dist">Dis. from IP1 to 1st Support (m)</label>
-              <NumberCell id="span-dist" value={bySpan ? state.span.dist : view.spanLayout.dist} digits={3} empty="keep" readOnly={!bySpan} onValue={(dist) => change({ ...state, span: { ...state.span, dist } })} />
+              <NumberCell id="span-dist" value={bySpan ? state.span.dist : view.spanLayout.dist} digits={3} empty="keep" readOnly={!canEdit || !bySpan} onValue={(dist) => change({ ...state, span: { ...state.span, dist } })} />
               <label htmlFor="span-ip1">Horz Align IP1 Kilometerage (m)</label>
-              <NumberCell id="span-ip1" value={state.span.ip1} digits={4} empty="keep" onValue={(ip1) => change({ ...state, span: { ...state.span, ip1 } })} />
+              <NumberCell readOnly={!canEdit} id="span-ip1" value={state.span.ip1} digits={4} empty="keep" onValue={(ip1) => change({ ...state, span: { ...state.span, ip1 } })} />
             </div>
             <div className="mode">
               <span>Input by</span>
-              <label><input type="radio" name="span-input" value="span" checked={bySpan} onChange={() => change({ ...state, span: { ...state.span, input: "span" } })} /> Span Length</label>
-              <label><input type="radio" name="span-input" value="km" checked={!bySpan} onChange={() => change({ ...state, span: { ...state.span, input: "km", dist: view.spanLayout.dist } })} /> Kilometerage</label>
+              <label><input type="radio" name="span-input" value="span" disabled={!canEdit} checked={bySpan} onChange={() => change({ ...state, span: { ...state.span, input: "span" } })} /> Span Length</label>
+              <label><input type="radio" name="span-input" value="km" disabled={!canEdit} checked={!bySpan} onChange={() => change({ ...state, span: { ...state.span, input: "km", dist: view.spanLayout.dist } })} /> Kilometerage</label>
             </div>
-            <div className="table-head">
+            <div className="span-pier-title">
               <h2>Pier &amp; Span Length</h2>
-              <button type="button" onClick={() => change(addPier(state), "span")}>Add</button>
-              <button type="button" onClick={() => state.span.piers.length > 2 && change(removePier(state), "span")}>Delete</button>
+              {canEdit ? <button type="button" className="span-add" onClick={() => change(addPier(state), "span")}>Add</button> : null}
+              {canEdit ? <button type="button" className="span-delete" onClick={() => state.span.piers.length > 2 && change(removePier(state), "span")}>Delete</button> : null}
             </div>
-            <div className="table-wrap">
+            <div className="table-wrap span-pier-table">
               <table>
                 <thead>
                   <tr><th className="idx">#</th><th className="name">Pier Name</th><th>Span Length (m)</th><th>Kilometerage (m)</th></tr>
@@ -1059,18 +1457,18 @@ export function GeometryApp() {
                   {state.span.piers.map((pier, index) => {
                     const laid = view.spanLayout.piers[index] || pier
                     return (
-                      <tr key={`${index}-${state.span.input}`} className={index === state.selectedPier ? "selected" : undefined} onClick={() => change({ ...state, selectedPier: index })}>
+                      <tr key={`${index}-${state.span.input}`} className={index === state.selectedPier ? "selected" : undefined} onClick={() => setViewState({ ...state, selectedPier: index })}>
                         <td className="idx">{index + 1}</td>
-                        <td><TextCell className="pier-name" value={pier.name} onValue={(name) => change(setPier(state, index, { name }))} /></td>
+                        <td className="name"><TextCell readOnly={!canEdit} className="pier-name" value={pier.name} onValue={(name) => change(setPier(state, index, { name }))} /></td>
                         {bySpan ? (
-                          <td><NumberCell value={pier.span} digits={3} empty="zero" onValue={(span) => change(setPier(state, index, { span }))} /></td>
+                          <td><NumberCell readOnly={!canEdit} value={pier.span} digits={3} empty="zero" onValue={(span) => change(setPier(state, index, { span }))} /></td>
                         ) : (
                           <td className="num">{fmt(laid.span || 0, 3)}</td>
                         )}
                         {bySpan ? (
                           <td className="num">{fmt(laid.km || 0, 3)}</td>
                         ) : (
-                          <td><NumberCell value={pier.km} digits={3} empty="zero" onValue={(km) => change(setPier(state, index, { km }))} /></td>
+                          <td><NumberCell readOnly={!canEdit} value={pier.km} digits={3} empty="zero" onValue={(km) => change(setPier(state, index, { km }))} /></td>
                         )}
                       </tr>
                     )
@@ -1078,10 +1476,12 @@ export function GeometryApp() {
                 </tbody>
               </table>
             </div>
-            <div className="apply-bar">
-              <button type="button" onClick={() => { void commitProject() }}>Apply</button>
-              <span className={unsaved && tab === "span" ? "save-state unsaved" : "save-state"}>{unsaved && tab === "span" ? "Unsaved changes" : "Saved"}</span>
-            </div>
+            {canEdit ? (
+              <div className="apply-bar">
+                <button type="button" onClick={() => { void commitProject() }}>Apply</button>
+                <span className={unsaved && tab === "span" ? "save-state unsaved" : "save-state"}>{unsaved && tab === "span" ? "Unsaved changes" : "Saved"}</span>
+              </div>
+            ) : null}
           </div>
           <div className="pane canvas-pane">
             <div className="legend">Red centerline · blue pier name</div>
@@ -1127,11 +1527,12 @@ export function GeometryApp() {
               <input id="seg-package" readOnly value={state.info.packageName || ""} />
               <label htmlFor="seg-group">Piers</label>
               <select
+                className="view-nav"
                 id="seg-group"
                 value={String(form.groupIndex || 0)}
                 onChange={(event) => {
                   fit.current.segment = true
-                  change({ ...state, segment: { ...state.segment, group: Number(event.target.value) || 0 } }, "segment", "segment")
+                  setViewState({ ...state, segment: { ...state.segment, group: Number(event.target.value) || 0 } }, "segment")
                 }}
               >
                 {labels.map((label, index) => (
@@ -1144,6 +1545,7 @@ export function GeometryApp() {
               <input id="seg-bcm" readOnly value={fmt(selectedBcm, 3)} />
               <label htmlFor="seg-end-gap">End Gap (m)</label>
               <NumberCell
+                readOnly={!canEdit}
                 id="seg-end-gap"
                 value={form.group.endGap ?? 0}
                 digits={3}
@@ -1154,35 +1556,36 @@ export function GeometryApp() {
             <p className="note">Each BCM pier group has its own End Gap, saved independently using Apply. Method B applies the Gap at the first and final nodes only. Intermediate node stations are calculated from cumulative segment lengths. Check First on a casting reference node. Other nodes keep the local tangent until a reference is selected. Apply saves that choice for this BCM only.</p>
             {referenceNotes.map((note) => <p className="note" key={note}>{note}</p>)}
             {state.segment.gapReview ? <p className="note">{state.segment.gapReview}</p> : null}
-            <div className="table-head">
+            <div className="segment-length-title">
               <h2>Define Segment Length (m)</h2>
-              <button type="button" onClick={() => change(addSegment(state))}>Add</button>
-              <button type="button" onClick={() => change(removeSegment(state))}>Delete</button>
+              {canEdit ? <button type="button" className="seg-add" onClick={() => change(addSegment(state))}>Add</button> : null}
+              {canEdit ? <button type="button" className="seg-delete" onClick={() => change(removeSegment(state))}>Delete</button> : null}
             </div>
-            <div className="table-wrap">
+            <div className="table-wrap segment-length">
               <table>
                 <thead>
                   <tr>
                     {SEGMENT_TABLE_COLUMNS.map((column) => (
-                      <th key={column} className={column === "#" ? "idx" : column === "Segment Node Label" ? "name" : undefined}>{column}</th>
+                      <th key={column} className={column === "#" ? "idx" : column === "Segment Node Label" ? "name seg-label-head" : undefined}>{column}</th>
                     ))}
                   </tr>
                 </thead>
                 <tbody>
                   {form.segments.map((segment: SegmentRow, index: number) => (
-                    <tr key={nodeIds[index] || index} className={index === form.selected ? "selected" : undefined} onClick={() => change(setGroup(state, { selected: index }))}>
+                    <tr key={nodeIds[index] || index} className={index === form.selected ? "selected" : undefined} onClick={() => setViewState(setGroup(state, { selected: index }), "segment")}>
                       <td className="idx">{index + 1}</td>
-                      <td><TextCell className="pier-name" value={segment.label} onValue={(label) => change(setSegment(state, index, { label }), undefined, "segment")} /></td>
+                      <td className={activeFirst.includes(nodeIds[index] || "") ? "seg-label seg-first" : "seg-label"}><TextCell readOnly={!canEdit} className="pier-name" value={segment.label} onValue={(label) => change(setSegment(state, index, { label }), undefined, "segment")} /></td>
                       {referenceCells(index)}
                       <td className="num">{fmt(draftLocalX[index], 3)}</td>
-                      <td><NumberCell value={segment.length} digits={3} empty="zero" onValue={(length) => change(setSegment(state, index, { length }), undefined, "segment")} /></td>
+                      <td><NumberCell readOnly={!canEdit} value={segment.length} digits={3} empty="zero" onValue={(length) => change(setSegment(state, index, { length }), undefined, "segment")} /></td>
                     </tr>
                   ))}
                   {form.segments.length ? (
                     <tr key={nodeIds[form.segments.length]}>
                       <td className="idx">{form.segments.length + 1}</td>
-                      <td>
+                      <td className={activeFirst.includes(nodeIds[form.segments.length] || "") ? "seg-label seg-first" : "seg-label"}>
                         <TextCell
+                          readOnly={!canEdit}
                           className="pier-name"
                           value={displayedFinalLabel(form.segments[form.segments.length - 1]?.label || "", form.group.finalLabel)}
                           onValue={(finalLabel) =>
@@ -1207,14 +1610,17 @@ export function GeometryApp() {
                 </tbody>
               </table>
             </div>
-            <div className="apply-bar">
-              <button type="button" onClick={() => { void commitProject() }}>Apply</button>
-              <span className={unsaved && tab === "segment" ? "save-state unsaved" : "save-state"}>{unsaved && tab === "segment" ? "Unsaved changes" : "Saved"}</span>
-            </div>
+            {canEdit ? (
+              <div className="apply-bar">
+                <button type="button" onClick={() => { void commitProject() }}>Apply</button>
+                <span className={unsaved && tab === "segment" ? "save-state unsaved" : "save-state"}>{unsaved && tab === "segment" ? "Unsaved changes" : "Saved"}</span>
+              </div>
+            ) : null}
           </div>
           <div className="pane segment-tables">
-            <div className="table-head"><h2>Piers Coordinate</h2></div>
-            <div className="table-wrap pier-coords">
+            <div className="setting-out-coord-block piers-block">
+              <div className="setting-out-coord-title"><h2>Piers Coordinate</h2></div>
+              <div className="table-wrap setting-out piers">
               <table>
                 <thead><tr><th className="name">Pier</th><th>X</th><th>Y</th><th>Z</th></tr></thead>
                 <tbody>
@@ -1223,19 +1629,23 @@ export function GeometryApp() {
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
-            <div className="table-head"><h2>Control Points Coordinate</h2></div>
-            <div className="table-wrap">
+            <div className="setting-out-coord-block points-block">
+              <div className="setting-out-coord-title"><h2>Control Points Coordinate</h2></div>
+              <div className="table-wrap setting-out points">
               <table>
                 <thead>
                   <tr>
                     <th className="idx" rowSpan={2}>#</th>
-                    <th className="group" colSpan={3}>Center</th>
-                    <th className="group" colSpan={3}>East</th>
-                    <th className="group" colSpan={3}>West</th>
+                    <th className="group so-center" colSpan={3}>Center</th>
+                    <th className="group so-east" colSpan={3}>East</th>
+                    <th className="group so-west" colSpan={3}>West</th>
                   </tr>
                   <tr>
-                    <th>X</th><th>Y</th><th>Z</th><th>X</th><th>Y</th><th>Z</th><th>X</th><th>Y</th><th>Z</th>
+                    <th className="so-center">X</th><th className="so-center">Y</th><th className="so-center">Z</th>
+                    <th className="so-east">X</th><th className="so-east">Y</th><th className="so-east">Z</th>
+                    <th className="so-west">X</th><th className="so-west">Y</th><th className="so-west">Z</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1249,6 +1659,7 @@ export function GeometryApp() {
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           </div>
           <div className="pane canvas-pane">
@@ -1266,61 +1677,55 @@ export function GeometryApp() {
                   segmentPlanRef.current?.draw()
                 }}
               />
-              <button
+              {auth.showEngineeringExports ? <button
                 className="export-dxf"
                 type="button"
                 disabled={!segmentPlanHasGeometry(methodBApproved)}
                 title="Export the approved segment plan as DXF. Unapplied segment edits are not included."
                 onClick={() => {
-                  const draft = stateRef.current
-                  const saved = approvedRef.current
-                  if (!draft || !saved) return
-                  const layout = layoutForGroup(saved, draft.segment.group)
-                  const block = segmentPlanExportBlock(
-                    segmentPlanHasGeometry(layout),
-                    segmentPlanInputsDiffer(draft.segment.byGroup, saved.segment.byGroup),
-                  )
-                  if (block) {
-                    setState({ ...draft, applyNote: block })
-                    return
-                  }
-                  const file = segmentPlanDxf({
-                    projectName: saved.info.projectName,
-                    packageName: saved.info.packageName,
-                    layout,
-                    geom: picture(saved).appliedGeom,
-                    offset: Number(saved.info.controlPointOffset) || 0,
+                  void guardExport("segment-plan-dxf", () => {
+                    const draft = stateRef.current
+                    const saved = approvedRef.current
+                    if (!draft || !saved) return
+                    const layout = layoutForGroup(saved, draft.segment.group)
+                    const block = segmentPlanExportBlock(
+                      segmentPlanHasGeometry(layout),
+                      segmentPlanInputsDiffer(draft.segment.byGroup, saved.segment.byGroup),
+                    )
+                    if (block) {
+                      setState({ ...draft, applyNote: block })
+                      return
+                    }
+                    const file = segmentPlanDxf({
+                      projectName: saved.info.projectName,
+                      packageName: saved.info.packageName,
+                      layout,
+                      geom: picture(saved).appliedGeom,
+                      offset: Number(saved.info.controlPointOffset) || 0,
+                    })
+                    if (file.error) {
+                      setState({ ...draft, applyNote: file.error })
+                      return
+                    }
+                    downloadSegmentPlan(file.filename, file.text)
+                  }).catch((error: Error) => {
+                    const draft = stateRef.current
+                    if (draft) setState({ ...draft, applyNote: error.message })
                   })
-                  if (file.error) {
-                    setState({ ...draft, applyNote: file.error })
-                    return
-                  }
-                  downloadSegmentPlan(file.filename, file.text)
                 }}
               >
                 Export DXF CAD File
-              </button>
+              </button> : null}
             </div>
           </div>
-          <div className="pane canvas-pane">
+          <div className="pane canvas-pane segment-elevation">
             <div className="legend">Vertical elevation</div>
-            <CanvasFrame
-              ref={segmentElevRef}
-              equal={false}
-              exaggeration={4}
-              draw={(ctx, canvasView) =>
-                drawSegmentElevation(ctx, canvasView, methodBApproved, form.selected, {
-                  ip1: approved.span.ip1,
-                  depth: Number(approved.info.girderDepth) || 0,
-                } as never)
-              }
-              onFit={() => {
-                const current = approvedRef.current
-                if (!current) return
-                const selectedIndex = stateRef.current?.segment.group ?? current.segment.group
-                segmentElevRef.current?.fit(segmentElevationBounds(current, layoutForGroup(current, selectedIndex)))
-                segmentElevRef.current?.draw()
-              }}
+            <p className="elevation-note">Schematic girder depth. Division lines use the approved segment X coordinates.</p>
+            <SegmentElevation
+              nodes={methodBApproved.nodes}
+              piers={methodBApproved.piers}
+              direction={methodBApproved.direction}
+              bcmLength={methodBApproved.bcmLength}
             />
           </div>
         </div>
@@ -1336,10 +1741,11 @@ export function GeometryApp() {
               <input id="defl-package" readOnly value={state.info.packageName || ""} />
               <label htmlFor="defl-group">Piers</label>
               <select
+                className="view-nav"
                 id="defl-group"
                 value={String(deflectionGroupIndex)}
                 onChange={(event) => {
-                  change({
+                  setViewState({
                     ...state,
                     constructionDeflection: { ...state.constructionDeflection, group: Number(event.target.value) || 0 },
                   })
@@ -1362,6 +1768,7 @@ export function GeometryApp() {
             {deflectionReview ? <p className="note">{deflectionReview}</p> : null}
             {deflectionColumns.length ? (
               <ConstructionDeflectionTable
+                readOnly={!canEdit}
                 labels={deflectionColumns}
                 localX={deflectionReference.localX}
                 theoreticalElevations={deflectionReference.elevations}
@@ -1373,12 +1780,14 @@ export function GeometryApp() {
             ) : (
               <p className="note">Apply segment lengths on the Segment tab before entering construction stage deflections.</p>
             )}
-            <div className="apply-bar">
-              <button type="button" onClick={() => { void commitProject() }}>Apply</button>
-              <span className={unsaved && tab === "deflection" ? "save-state unsaved" : "save-state"}>
-                {unsaved && tab === "deflection" ? "Unsaved changes" : "Saved"}
-              </span>
-            </div>
+            {canEdit ? (
+              <div className="apply-bar">
+                <button type="button" onClick={() => { void commitProject() }}>Apply</button>
+                <span className={unsaved && tab === "deflection" ? "save-state unsaved" : "save-state"}>
+                  {unsaved && tab === "deflection" ? "Unsaved changes" : "Saved"}
+                </span>
+              </div>
+            ) : null}
           </div>
         </div>
       </section>
@@ -1393,10 +1802,11 @@ export function GeometryApp() {
               <input id="ctrl-package" readOnly value={state.info.packageName || ""} />
               <label htmlFor="ctrl-group">Piers</label>
               <select
+                className="view-nav"
                 id="ctrl-group"
                 value={String(controlGroupIndex)}
                 onChange={(event) => {
-                  change({
+                  setViewState({
                     ...state,
                     controlLine: { ...state.controlLine, group: Number(event.target.value) || 0 },
                   })
@@ -1420,6 +1830,7 @@ export function GeometryApp() {
             {controlTable.review ? <p className="note">{controlTable.review}</p> : null}
             {controlReference.labels.length ? (
               <ControlLineTable
+                readOnly={!canEdit}
                 labels={controlTable.labels}
                 ids={controlTable.ids}
                 localX={controlTable.localX}
@@ -1434,32 +1845,34 @@ export function GeometryApp() {
             ) : (
               <p className="note">Apply segment lengths on the Segment tab before entering camber.</p>
             )}
-            <div className="apply-bar">
-              <button
-                type="button"
-                onClick={() => {
-                  if (!controlReference.ids.length) {
+            {canEdit ? (
+              <div className="apply-bar">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!controlReference.ids.length) {
+                      void commitProject()
+                      return
+                    }
+                    const next = withControlLineGroup(
+                      stateRef.current || state,
+                      controlReference.bcmKey,
+                      controlGroupIndex,
+                      controlReference.ids,
+                      controlTable.cambers,
+                    )
+                    stateRef.current = next
+                    setState(next)
                     void commitProject()
-                    return
-                  }
-                  const next = withControlLineGroup(
-                    stateRef.current || state,
-                    controlReference.bcmKey,
-                    controlGroupIndex,
-                    controlReference.ids,
-                    controlTable.cambers,
-                  )
-                  stateRef.current = next
-                  setState(next)
-                  void commitProject()
-                }}
-              >
-                Apply
-              </button>
-              <span className={unsaved && tab === "control" ? "save-state unsaved" : "save-state"}>
-                {unsaved && tab === "control" ? "Unsaved changes" : "Saved"}
-              </span>
-            </div>
+                  }}
+                >
+                  Apply
+                </button>
+                <span className={unsaved && tab === "control" ? "save-state unsaved" : "save-state"}>
+                  {unsaved && tab === "control" ? "Unsaved changes" : "Saved"}
+                </span>
+              </div>
+            ) : null}
           </div>
           <ControlLineGraph
             labels={controlTable.labels}
@@ -1476,42 +1889,50 @@ export function GeometryApp() {
       </section>
       <section className="page" hidden={mainMenu !== "casting" || castingTab !== "setting-out"}>
         <SettingOutPanel
+          key={scopeKey}
           state={state}
           approved={approved}
-          labels={labels}
-          onState={(next) => change(next)}
+          labels={layoutLabels}
+          selection={selection}
+          onState={panelState}
           onApply={() => { void commitProject() }}
           onNote={(message) => setState({ ...state, applyNote: message })}
         />
       </section>
       <section className="page" hidden={mainMenu !== "casting" || castingTab !== "erection"}>
         <ErectionSheetPanel
+          key={scopeKey}
           state={state}
           approved={approved}
-          labels={labels}
-          onState={(next) => change(next)}
+          labels={layoutLabels}
+          selection={selection}
+          onState={panelState}
         />
       </section>
       <section className="page" hidden={mainMenu !== "casting" || castingTab !== "form-traveller"}>
         <FormTravellerPanel
+          key={scopeKey}
           state={state}
           approved={approved}
-          labels={labels}
-          onState={(next) => change(next)}
+          labels={layoutLabels}
+          selection={selection}
+          onState={panelState}
           onApply={commitFormTraveller}
           onCommitApproval={commitCastingApproval}
         />
       </section>
       <section className="page" hidden={mainMenu !== "cast-survey"}>
         <SurveySubmissionPanel
+          key={scopeKey}
           state={state}
           approved={approved}
-          labels={labels}
-          onState={(next) => change(next)}
+          labels={layoutLabels}
+          selection={selection}
+          onState={panelState}
           onSubmit={commitSurvey}
         />
       </section>
-      <footer id="status" className={warn ? "warn" : undefined}>
+      <footer id="status" hidden={mainMenu === "geometry"} className={warn ? "warn" : undefined}>
         <span>{parts.join("  ·  ")}</span>
         {remoteNote ? <button type="button" onClick={() => {
           const saved = approvedRef.current

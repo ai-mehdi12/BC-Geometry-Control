@@ -4,6 +4,7 @@
  * This module does not recalculate them.
  */
 import { readReferences, type CastingReferences } from "./geometry/casting-reference"
+import type { SettingOutNode } from "./setting-out"
 
 export type FtTriple = { west: number | null; center: number | null; east: number | null }
 
@@ -116,6 +117,36 @@ export function ftTargetTripleY(settingOutY: FtTriple, siteY: FtTriple): FtTripl
     center: ftSettingTargetY(settingOutY.center, siteY.center),
     east: ftSettingTargetY(settingOutY.east, siteY.east),
   }
+}
+
+function finiteSide(value: number | null | undefined) {
+  return value != null && Number.isFinite(value) ? value : null
+}
+
+/** Approved Setting Out global coordinates for West, Center, and East. */
+export function ftSettingOutGlobal(node: SettingOutNode | undefined): { x: FtTriple; y: FtTriple; z: FtTriple } {
+  const side = (name: keyof FtTriple): { x: number | null; y: number | null; z: number | null } => {
+    const point = node?.global[name]
+    return { x: finiteSide(point?.x), y: finiteSide(point?.y), z: finiteSide(point?.z) }
+  }
+  return {
+    x: { west: side("west").x, center: side("center").x, east: side("east").x },
+    y: { west: side("west").y, center: side("center").y, east: side("east").y },
+    z: { west: side("west").z, center: side("center").z, east: side("east").z },
+  }
+}
+
+/** On-screen global target X uses approved Setting Out global X without a stored site X correction. */
+export function ftDisplayTargetGlobalX(globalX: FtTriple): FtTriple {
+  return { west: globalX.west, center: globalX.center, east: globalX.east }
+}
+
+/**
+ * On-screen global target Y adds the same millimetre site correction used for lateral Y targets.
+ * Stored F/T records still keep setting-out local Y and target Y in the original lateral frame.
+ */
+export function ftDisplayTargetGlobalY(globalY: FtTriple, siteY: FtTriple): FtTriple {
+  return ftTargetTripleY(globalY, siteY)
 }
 
 function triplesEqual(left: FtTriple, right: FtTriple) {

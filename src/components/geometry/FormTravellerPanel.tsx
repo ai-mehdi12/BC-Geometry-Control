@@ -1,6 +1,6 @@
 "use client"
 
-import { useRef, useState } from "react"
+import { useLayoutEffect, useRef, useState, type ComponentProps } from "react"
 import {
   activeCastingApproval,
   approveCastingRecord,
@@ -13,30 +13,36 @@ import {
 } from "@/lib/casting-approval"
 import { deflectionGroupForState, methodBDeflectionReference } from "@/lib/construction-deflection"
 import { controlLayoutForGroup } from "@/lib/control-layout"
-import { buildErectionSheet } from "@/lib/erection-sheet"
+import { buildErectionSheet, erectionErrorMm } from "@/lib/erection-sheet"
 import { formSettingSheetPdf, formTravellerImageDataUrl } from "@/lib/ft-casting-report"
 import { FormSettingSheet } from "@/components/geometry/FormSettingSheet"
-import { formSettingDate, formSettingPierHeading, formSettingX } from "@/lib/form-setting-sheet"
+import { FormTravellerFigure } from "@/components/geometry/FormTravellerFigure"
+import { formSettingDate, formSettingPierHeading, formSettingSheetTargetTable } from "@/lib/form-setting-sheet"
 import {
   approveFormTraveller,
   cantileverPredecessor,
   emptyFtTriple,
   ftRecordNeedsReview,
   isSelfReferencedNode,
+  ftDisplayTargetGlobalX,
+  ftDisplayTargetGlobalY,
+  ftSettingOutGlobal,
   ftSurveyChoiceLabel,
   ftTargetTripleY,
   ftTargetTripleZ,
   normalizeFormTraveller,
   selectFormTravellerNode,
-  withFormTravellerGroup,
   writeFormTravellerDraft,
   type FtDraft,
   type FtState,
   type FtTriple,
 } from "@/lib/form-traveller"
+import { useAuth } from "@/components/auth/AuthProvider"
+import { guardExport } from "@/lib/auth/export-guard"
 import { fmt, picture, readNumber, type AppState } from "@/lib/model"
 import { approvedAdjustmentMm, approvedCamberByNode, buildSettingOutTable, type SettingOutNode } from "@/lib/setting-out"
-import { chosenErectionRecords, erectionRecords } from "@/lib/survey-submission"
+import { chosenErectionRecords, erectionRecords, surveyGlobalFromSnapshot, surveySnapshotForRecord, surveyTargetGlobalXY } from "@/lib/survey-submission"
+import { SavedProjectFields, type ProjectSelection } from "./SavedProjectFields"
 
 const SIDES = ["west", "center", "east"] as const
 
@@ -107,10 +113,87 @@ function CorrectionInput({ value, disabled, onValue }: { value: number | null; d
   )
 }
 
+function FittedTravellerDrawing({ existingLabel, nextLabel }: { existingLabel: string; nextLabel: string }) {
+  const host = useRef<HTMLDivElement>(null)
+  const frame = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const hostEl = host.current
+    const frameEl = frame.current
+    if (!hostEl || !frameEl) return
+    const apply = () => {
+      const stacked = window.matchMedia("(max-width: 860px)").matches
+      frameEl.style.width = ""
+      frameEl.style.maxWidth = ""
+      if (stacked) {
+        frameEl.style.width = "100%"
+        return
+      }
+      const hostW = hostEl.clientWidth
+      if (hostW <= 0) return
+      frameEl.style.width = `${Math.max(0, Math.floor(hostW))}px`
+      frameEl.style.maxWidth = "100%"
+    }
+    apply()
+    const observer = new ResizeObserver(apply)
+    observer.observe(hostEl)
+    const img = frameEl.querySelector("img")
+    img?.addEventListener("load", apply)
+    return () => {
+      observer.disconnect()
+      img?.removeEventListener("load", apply)
+    }
+  }, [existingLabel, nextLabel])
+  return (
+    <div className="ft-preview-drawing" ref={host} aria-label="Form traveller illustration">
+      <div className="ft-preview-drawing-frame" ref={frame}>
+        <FormTravellerFigure existingLabel={existingLabel} nextLabel={nextLabel} />
+      </div>
+    </div>
+  )
+}
+
+function FittedFormSheet(props: ComponentProps<typeof FormSettingSheet>) {
+  const host = useRef<HTMLDivElement>(null)
+  const frame = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const hostEl = host.current
+    const sheet = frame.current
+    if (!hostEl || !sheet) return
+    const apply = () => {
+      const stacked = window.matchMedia("(max-width: 860px)").matches
+      sheet.style.transform = ""
+      sheet.style.width = ""
+      sheet.style.height = ""
+      if (stacked) {
+        sheet.style.width = "100%"
+        return
+      }
+      sheet.style.width = "100%"
+    }
+    apply()
+    const observer = new ResizeObserver(apply)
+    observer.observe(hostEl)
+    const media = window.matchMedia("(max-width: 860px)")
+    media.addEventListener("change", apply)
+    return () => {
+      observer.disconnect()
+      media.removeEventListener("change", apply)
+    }
+  })
+  return (
+    <div className="ft-preview-fit" ref={host}>
+      <div className="ft-preview-frame" ref={frame}>
+        <FormSettingSheet {...props} preview showTravellerDrawing={false} />
+      </div>
+    </div>
+  )
+}
+
 export function FormTravellerPanel({
   state,
   approved,
   labels,
+  selection,
   onState,
   onApply,
   onCommitApproval,
@@ -118,10 +201,12 @@ export function FormTravellerPanel({
   state: AppState
   approved: AppState
   labels: string[]
+  selection: ProjectSelection
   onState: (next: AppState) => void
   onApply: (formTraveller: FtState) => Promise<{ ok: boolean; message: string }>
   onCommitApproval: (castingApproval: CastingApprovalState) => Promise<{ ok: boolean; message: string; state: AppState | null }>
 }) {
+  const { user, canApproveCasting, canCancelCasting, canExport, showEngineeringActions, showEngineeringExports } = useAuth()
   const [message, setMessage] = useState("")
   const [phase, setPhase] = useState<"idle" | "saving" | "done" | "error">("idle")
   const [dialog, setDialog] = useState<"" | "approve" | "cancel">("")
@@ -132,7 +217,7 @@ export function FormTravellerPanel({
   const correctionsRef = useRef<FtDraft | null>(null)
   const stored = normalizeFormTraveller(state.formTraveller)
   const maxGroup = Math.max(0, labels.length - 1)
-  const groupIndex = Math.min(stored.group || 0, maxGroup)
+  const groupIndex = Math.min(selection.bcmIndex ?? 0, maxGroup)
   const packed = controlLayoutForGroup(approved, groupIndex)
   const approvedView = picture({ ...approved, segment: { ...approved.segment, group: groupIndex } })
   const nodeLabels = packed.layout.nodes.map((node) => node.label)
@@ -158,6 +243,7 @@ export function FormTravellerPanel({
   const records = selfReferenced ? [] : erectionRecords(approved.surveys, packed.key).filter((record) => record.nodeId === existingId)
   const surveyId = selfReferenced ? "" : draft?.surveyRecordId || (!draft && saved?.surveyRecordId) || records[records.length - 1]?.recordId || ""
   const survey = selfReferenced ? null : chosenErectionRecords(records, surveyId ? { [existingId]: surveyId } : {})[0] || null
+  const reference = methodBDeflectionReference(approved, groupIndex)
   const historyTable = buildSettingOutTable({
     labels: nodeLabels,
     joints: packed.layout.joints,
@@ -165,6 +251,7 @@ export function FormTravellerPanel({
     references: approvedView.group.references,
     geom: packed.geom,
     adjustmentMm: approvedAdjustmentMm(approved.settingOut, packed.key),
+    methodLocalX: reference.localX,
   })
   const settingTable = buildSettingOutTable({
     labels: nodeLabels,
@@ -174,6 +261,7 @@ export function FormTravellerPanel({
     geom: packed.geom,
     adjustmentMm: approvedAdjustmentMm(approved.settingOut, packed.key),
     approvedCambers: approvedCamberByNode(approved.controlLine?.byGroup?.[packed.key], packed.ids),
+    methodLocalX: reference.localX,
   })
   const history = selfReferenced ? undefined : buildErectionSheet({
     ids: packed.ids,
@@ -182,8 +270,11 @@ export function FormTravellerPanel({
     settingOut: historyTable,
     surveys: chosenErectionRecords(erectionRecords(approved.surveys, packed.key), existingId ? { [existingId]: surveyId } : {}),
   }).nodes.find((node) => node.id === existingId)
-  const setting = settingPair(settingTable.nodes.find((node) => node.id === nextId))
-  const reference = methodBDeflectionReference(approved, groupIndex)
+  const nextSettingNode = settingTable.nodes.find((node) => node.id === nextId)
+  const nextSettingLocalCenterX = nextSettingNode?.local?.center?.x
+  const setting = settingPair(nextSettingNode)
+  const settingGlobal = ftSettingOutGlobal(nextSettingNode)
+  const existingSettingNode = historyTable.nodes.find((node) => node.id === existingId)
   const deflection = deflectionGroupForState(
     { ...approved, constructionDeflection: { ...approved.constructionDeflection, group: groupIndex } },
     reference.labels,
@@ -222,33 +313,47 @@ export function FormTravellerPanel({
   const activeApproval = activeCastingApproval(approvalRecords)
   const latestApproval = latestCastingApproval(approvalRecords)
   const nextStation = Number(packed.layout.localX[nextIndex])
-  const liveSheetX = formSettingX(Number.isFinite(nextStation) ? nextStation : null)
   const frozen = activeApproval?.formSetting || null
-  const sheetX = frozen?.x || liveSheetX
-  const sheetY = frozen?.y || (activeApproval?.targetY || targetY)
-  const sheetZ = frozen?.z || (activeApproval?.targetZ || targetZ)
   const sheetSegment = frozen?.segment || sequence[nextIndex]?.label || ""
   const sheetPier = frozen?.pier || formSettingPierHeading(sheetSegment)
   const locked = Boolean(activeApproval)
+  const inputsLocked = locked || !showEngineeringActions
   const workflow = castingWorkflow({ saved: Boolean(saved), unsaved, records: approvalRecords })
   const gate = castingApprovalGate({ record: saved, unsaved, saving: phase === "saving", records: approvalRecords, selfReferenced })
+  const shownSettingGlobal = ftSettingOutGlobal(nextSettingNode)
   const shownSettingZ = activeApproval?.settingOutZ || setting.z
-  const shownSettingY = activeApproval?.settingOutY || setting.y
   const shownSiteZ = activeApproval?.siteZ || corrections.siteZ
   const shownSiteY = activeApproval?.siteY || corrections.siteY
   const shownWetZ = activeApproval?.wetConcreteZ || corrections.wetConcreteZ
   const shownTargetZ = activeApproval?.targetZ || targetZ
-  const shownTargetY = activeApproval?.targetY || targetY
-  const shownHistory = activeApproval?.history
-  const historyTargetZ = shownHistory?.targetZ || sideTriple(history?.targetZ)
-  const historyTargetY = shownHistory?.targetY || sideTriple(history?.targetY)
-  const historySurveyZ = shownHistory?.surveyZ || sideTriple(history?.surveyZ)
-  const historySurveyY = shownHistory?.surveyY || sideTriple(history?.surveyY)
-  const historyErrorZ = shownHistory?.errorZ || sideTriple(history?.errorZ)
-  const historyErrorY = shownHistory?.errorY || sideTriple(history?.errorY)
+  const shownTargetGlobalX = ftDisplayTargetGlobalX(settingGlobal.x)
+  const shownTargetGlobalY = ftDisplayTargetGlobalY(settingGlobal.y, shownSiteY)
+  const previewSheetCoords = formSettingSheetTargetTable({
+    globalX: shownTargetGlobalX,
+    globalY: shownTargetGlobalY,
+    targetZ: shownTargetZ,
+  })
+  const sheetX = frozen?.x ?? previewSheetCoords.x
+  const sheetY = frozen?.y ?? previewSheetCoords.y
+  const sheetZ = frozen?.z ?? previewSheetCoords.z
+  const surveySnapshot = survey?.recordId ? surveySnapshotForRecord(approved.surveys, packed.key, survey.recordId) : null
+  const historyTargetGlobal = surveyTargetGlobalXY(existingSettingNode)
+  const historyTargetZ = sideTriple(history?.targetZ)
+  const historySurveyGlobal = surveyGlobalFromSnapshot(surveySnapshot)
+  const historyErrorX = {
+    west: erectionErrorMm(historyTargetGlobal.west.x, historySurveyGlobal.x.west),
+    center: erectionErrorMm(historyTargetGlobal.center.x, historySurveyGlobal.x.center),
+    east: erectionErrorMm(historyTargetGlobal.east.x, historySurveyGlobal.x.east),
+  }
+  const historyErrorY = {
+    west: erectionErrorMm(historyTargetGlobal.west.y, historySurveyGlobal.y.west),
+    center: erectionErrorMm(historyTargetGlobal.center.y, historySurveyGlobal.y.center),
+    east: erectionErrorMm(historyTargetGlobal.east.y, historySurveyGlobal.y.east),
+  }
+  const historyErrorZ = sideTriple(history?.errorZ)
   const replace = (next: FtState) => onState({ ...state, formTraveller: next })
   const writeDraft = (patch: Partial<FtDraft>) => {
-    if (locked) return
+    if (inputsLocked) return
     const base = correctionsRef.current ?? corrections
     const next: FtDraft = {
       existingNodeId: patch.existingNodeId ?? base.existingNodeId,
@@ -324,9 +429,9 @@ export function FormTravellerPanel({
       projectName: approved.info.projectName || "",
       history: {
         targetZ: historyTargetZ,
-        targetY: historyTargetY,
-        surveyZ: historySurveyZ,
-        surveyY: historySurveyY,
+        targetY: sideTriple(history?.targetY),
+        surveyZ: historySurveyGlobal.z,
+        surveyY: historySurveyGlobal.y,
         errorZ: historyErrorZ,
         errorY: historyErrorY,
       },
@@ -336,11 +441,14 @@ export function FormTravellerPanel({
       formSetting: {
         pier: formSettingPierHeading(sequence[nextIndex]?.label || ""),
         segment: sequence[nextIndex]?.label || "",
-        x: liveSheetX,
-        y: saved.targetY,
-        z: saved.targetZ,
+        ...formSettingSheetTargetTable({
+          globalX: ftDisplayTargetGlobalX(settingGlobal.x),
+          globalY: ftDisplayTargetGlobalY(settingGlobal.y, saved.siteY),
+          targetZ: saved.targetZ,
+        }),
       },
-      actor: { userId: null },
+      actor: { userId: user?.id ?? null },
+      role: user?.role ?? null,
       confirmMissingSurvey: ready.missingSurvey,
       selfReferenced,
     })
@@ -370,7 +478,8 @@ export function FormTravellerPanel({
       bcmKey: packed.key,
       nextNodeId: nextId,
       reason,
-      actor: { userId: null },
+      actor: { userId: user?.id ?? null },
+      role: user?.role ?? null,
     })
     if (!outcome.ok) {
       setMessage(outcome.message)
@@ -403,14 +512,17 @@ export function FormTravellerPanel({
     setMessage("Casting approval cancelled. Apply the revised setting before approving again.")
   }
   const exportPdf = async () => {
-    if (!activeApproval || approvalBusy.current) return
+    if (!activeApproval || approvalBusy.current || !canExport("ft-casting-pdf")) return
     approvalBusy.current = true
     setApprovalPhase("exporting")
     try {
+      await guardExport("ft-casting-pdf", async () => {})
       const sheet = formSettingSheetPdf({
         approval: activeApproval,
         segmentLabel: sequence[nextIndex]?.label || "",
         stationX: Number.isFinite(nextStation) ? nextStation : null,
+        settingOutLocalXCenter:
+          typeof nextSettingLocalCenterX === "number" && Number.isFinite(nextSettingLocalCenterX) ? nextSettingLocalCenterX : null,
         selfReferenced,
         imageDataUrl: await formTravellerImageDataUrl(),
       })
@@ -436,26 +548,21 @@ export function FormTravellerPanel({
         : "Draft. Apply the F/T setting before approval."
 
   return (
-    <div className="ft-page">
+    <div className={selection.notice ? "ft-page ft-page-notice" : "ft-page"}>
       <aside className="ft-side">
+        <h2 className="ft-card-title">Project & Survey Selection</h2>
         <div className="ft-fields">
-          <label htmlFor="ft-project">Project</label>
-          <input id="ft-project" readOnly value={approved.info.projectName || ""} />
-          <label htmlFor="ft-package">Package</label>
-          <input id="ft-package" readOnly value={approved.info.packageName || ""} />
-          <label htmlFor="ft-bcm">BCM</label>
-          <select id="ft-bcm" value={String(groupIndex)} onChange={(event) => replace(withFormTravellerGroup(stored, Number(event.target.value) || 0))}>
-            {labels.map((label, index) => <option key={label} value={String(index)}>{label}</option>)}
-          </select>
+          <SavedProjectFields idPrefix="ft" selection={selection} />
+          {selection.notice ? <p className="note">{selection.notice}</p> : <>
           <label htmlFor="ft-next">Next Segment Joint [N+1]</label>
-          <select id="ft-next" value={nextId} onChange={(event) => replace(selectFormTravellerNode(stored, packed.key, event.target.value))}>
+          <select className="view-nav" id="ft-next" value={nextId} onChange={(event) => replace(selectFormTravellerNode(stored, packed.key, event.target.value))}>
             {sequence.map((node) => <option key={node.id} value={node.id}>{node.label}</option>)}
           </select>
           <label htmlFor="ft-survey-stage">Select Survey Stage for Joint [N+1]</label>
           <select
             id="ft-survey-stage"
             value={locked ? activeApproval?.surveyStageId || "" : corrections.surveyStageId}
-            disabled={locked || !surveyStages.length}
+            disabled={inputsLocked || !surveyStages.length}
             onChange={(event) => {
               const stage = surveyStages.find((item) => item.id === event.target.value)
               writeDraft({ surveyStageId: stage?.id || "", surveyStageName: stage?.name || "" })
@@ -475,7 +582,7 @@ export function FormTravellerPanel({
               <select
                 id="ft-existing"
                 value={existingId}
-                disabled={!predecessor.ambiguous || locked}
+                disabled={!predecessor.ambiguous || inputsLocked}
                 onChange={(event) => writeDraft({ existingNodeId: event.target.value, surveyRecordId: "" })}
               >
                 {!existingId ? <option value="">Select the existing joint</option> : null}
@@ -484,7 +591,7 @@ export function FormTravellerPanel({
                 ))}
               </select>
               <label htmlFor="ft-stage">Selected Survey Record of Existing Joint [N]</label>
-              <select id="ft-stage" value={survey?.recordId || ""} disabled={!records.length || locked} onChange={(event) => writeDraft({ surveyRecordId: event.target.value })}>
+              <select id="ft-stage" value={survey?.recordId || ""} disabled={!records.length || inputsLocked} onChange={(event) => writeDraft({ surveyRecordId: event.target.value })}>
                 {!records.length ? <option value="">No submitted survey</option> : null}
                 {records.map((record) => (
                   <option key={record.recordId || record.stageId} value={record.recordId}>{ftSurveyChoiceLabel(record, records)}</option>
@@ -494,19 +601,22 @@ export function FormTravellerPanel({
               <input id="ft-date" readOnly value={history?.surveyedOn || ""} />
             </>
           )}
-          <button type="button" onClick={() => { void apply() }} disabled={phase === "saving" || locked}>{phase === "saving" ? "Saving..." : "Apply"}</button>
-          <span className={unsaved ? "save-state unsaved" : "save-state"}>{unsaved ? "Unsaved changes" : "Saved"}</span>
+          {showEngineeringActions ? (
+            <>
+              <button type="button" className="ft-apply" onClick={() => { void apply() }} disabled={phase === "saving" || Boolean(activeApproval)}>{phase === "saving" ? "Saving..." : "Apply"}</button>
+              <span className={unsaved ? "save-state unsaved" : "save-state"}>{unsaved ? "Unsaved changes" : "Saved"}</span>
+            </>
+          ) : null}
           {message ? <p className={phase === "error" ? "note warn" : "note"}>{message}</p> : null}
+          </>}
         </div>
       </aside>
-      <div className="ft-divider" />
-      <div className="ft-main">
-        <div className="ft-work">
-        <div className="ft-sheets">
-        <section>
-          {selfReferenced ? <h2>Initial Reference Node — No Existing Segment Data</h2> : (
+      {selection.notice ? null : <div className="ft-main">
+        <section className="ft-block">
+          {selfReferenced ? <h2 className="ft-card-title">Initial Reference Node — No Existing Segment Data</h2> : (
             <>
-              <h2>Existing Segment [{sequence.find((node) => node.id === existingId)?.label || "N"}]</h2>
+              <h2 className="ft-card-title">Existing Segment [{sequence.find((node) => node.id === existingId)?.label || "N"}]</h2>
+              <div className="ft-block-body">
               {!survey ? <p className="note">No submitted survey record is available for this existing segment joint.</p> : null}
               <table className="ft-table">
                 <colgroup>
@@ -529,45 +639,62 @@ export function FormTravellerPanel({
                 </thead>
                 <tbody>
                   <tr>
-                    <th className="ft-item" rowSpan={2}>Target Elevation</th>
+                    <th className="ft-item" rowSpan={3}>Target Elevation</th>
+                    <td>Global X</td>
+                    <td>m</td>
+                    {SIDES.map((side) => <td key={side}>{show(historyTargetGlobal[side].x, 4)}</td>)}
+                  </tr>
+                  <tr>
+                    <td>Global Y</td>
+                    <td>m</td>
+                    {SIDES.map((side) => <td key={side}>{show(historyTargetGlobal[side].y, 4)}</td>)}
+                  </tr>
+                  <tr>
                     <td>Vertical (Z)</td>
                     <td>m</td>
                     {SIDES.map((side) => <td key={side}>{show(historyTargetZ[side], 4)}</td>)}
                   </tr>
                   <tr>
-                    <td>Lateral (Y)</td>
+                    <th className="ft-item" rowSpan={3}>Survey</th>
+                    <td>Global X</td>
                     <td>m</td>
-                    {SIDES.map((side) => <td key={side}>{show(historyTargetY[side], 4)}</td>)}
+                    {SIDES.map((side) => <td key={side}>{show(historySurveyGlobal.x[side], 4)}</td>)}
                   </tr>
                   <tr>
-                    <th className="ft-item" rowSpan={2}>Survey</th>
+                    <td>Global Y</td>
+                    <td>m</td>
+                    {SIDES.map((side) => <td key={side}>{show(historySurveyGlobal.y[side], 4)}</td>)}
+                  </tr>
+                  <tr>
                     <td>Vertical (Z)</td>
                     <td>m</td>
-                    {SIDES.map((side) => <td key={side}>{show(historySurveyZ[side], 4)}</td>)}
+                    {SIDES.map((side) => <td key={side}>{show(historySurveyGlobal.z[side], 4)}</td>)}
                   </tr>
                   <tr>
-                    <td>Lateral (Y)</td>
-                    <td>m</td>
-                    {SIDES.map((side) => <td key={side}>{show(historySurveyY[side], 4)}</td>)}
-                  </tr>
-                  <tr>
-                    <th className="ft-item" rowSpan={2}>Erection Error</th>
-                    <td>Vertical (Z)</td>
+                    <th className="ft-item" rowSpan={3}>Erection Error</th>
+                    <td>X</td>
                     <td>mm</td>
-                    {SIDES.map((side) => <td key={side}>{show(historyErrorZ[side], 3)}</td>)}
+                    {SIDES.map((side) => <td key={side}>{show(historyErrorX[side], 3)}</td>)}
                   </tr>
                   <tr>
-                    <td>Lateral (Y)</td>
+                    <td>Y</td>
                     <td>mm</td>
                     {SIDES.map((side) => <td key={side}>{show(historyErrorY[side], 3)}</td>)}
                   </tr>
+                  <tr>
+                    <td>Z</td>
+                    <td>mm</td>
+                    {SIDES.map((side) => <td key={side}>{show(historyErrorZ[side], 3)}</td>)}
+                  </tr>
                 </tbody>
               </table>
+              </div>
             </>
           )}
         </section>
-        <section>
-          <h2>F/T Setting for Segment [{sequence[nextIndex]?.label || "N+1"}]</h2>
+        <section className="ft-block ft-block-ft">
+          <h2 className="ft-card-title">F/T Setting for Segment [{sequence[nextIndex]?.label || "N+1"}]</h2>
+          <div className="ft-block-body">
           {review && !locked ? <p className="note">The saved F/T setting was approved from different setting-out coordinates or a different survey record. It is unchanged until Apply.</p> : null}
           <p className={locked ? "ft-status approved" : "ft-status"} data-casting-status={workflow}>{statusText}</p>
           <table className="ft-table">
@@ -591,56 +718,81 @@ export function FormTravellerPanel({
             </thead>
             <tbody>
               <tr>
-                <th className="ft-item" rowSpan={2}>Setting Out</th>
-                <td>Vertical (Z)</td>
+                <th className="ft-item" rowSpan={3}>Setting Out</th>
+                <td>Global X</td>
+                <td>m</td>
+                {SIDES.map((side) => <td key={side}>{show(shownSettingGlobal.x[side], 4)}</td>)}
+              </tr>
+              <tr>
+                <td>Global Y</td>
+                <td>m</td>
+                {SIDES.map((side) => <td key={side}>{show(shownSettingGlobal.y[side], 4)}</td>)}
+              </tr>
+              <tr>
+                <td>Z</td>
                 <td>m</td>
                 {SIDES.map((side) => <td key={side}>{show(shownSettingZ[side], 4)}</td>)}
               </tr>
-              <tr>
-                <td>Lateral (Y)</td>
-                <td>m</td>
-                {SIDES.map((side) => <td key={side}>{show(shownSettingY[side], 4)}</td>)}
+              <tr className="ft-edit">
+                <th className="ft-item" rowSpan={3}>Site Adjustment</th>
+                <td>X</td>
+                <td>mm</td>
+                {SIDES.map((side) => <td key={side} />)}
               </tr>
               <tr className="ft-edit">
-                <th className="ft-item" rowSpan={2}>Site Adjustment</th>
-                <td>Vertical (Z)</td>
+                <td>Y</td>
                 <td>mm</td>
-                {SIDES.map((side) => <td key={side}><CorrectionInput key={`${nextId}-siteZ-${side}`} disabled={locked} value={shownSiteZ[side]} onValue={(value) => writeDraft({ siteZ: { ...shownSiteZ, [side]: value } })} /></td>)}
+                {SIDES.map((side) => <td key={side}><CorrectionInput key={`${nextId}-siteY-${side}`} disabled={inputsLocked} value={shownSiteY[side]} onValue={(value) => writeDraft({ siteY: { ...shownSiteY, [side]: value } })} /></td>)}
               </tr>
               <tr className="ft-edit">
-                <td>Lateral (Y)</td>
+                <td>Z</td>
                 <td>mm</td>
-                {SIDES.map((side) => <td key={side}><CorrectionInput key={`${nextId}-siteY-${side}`} disabled={locked} value={shownSiteY[side]} onValue={(value) => writeDraft({ siteY: { ...shownSiteY, [side]: value } })} /></td>)}
+                {SIDES.map((side) => <td key={side}><CorrectionInput key={`${nextId}-siteZ-${side}`} disabled={inputsLocked} value={shownSiteZ[side]} onValue={(value) => writeDraft({ siteZ: { ...shownSiteZ, [side]: value } })} /></td>)}
               </tr>
               <tr className="ft-edit">
                 <th className="ft-item">F/T Deflection by WC</th>
                 <td>Vertical (Z)</td>
                 <td>mm</td>
-                {SIDES.map((side) => <td key={side}><CorrectionInput key={`${nextId}-wetZ-${side}`} disabled={locked} value={shownWetZ[side]} onValue={(value) => writeDraft({ wetConcreteZ: { ...shownWetZ, [side]: value } })} /></td>)}
+                {SIDES.map((side) => <td key={side}><CorrectionInput key={`${nextId}-wetZ-${side}`} disabled={inputsLocked} value={shownWetZ[side]} onValue={(value) => writeDraft({ wetConcreteZ: { ...shownWetZ, [side]: value } })} /></td>)}
               </tr>
               <tr className="ft-result">
-                <th className="ft-item" rowSpan={2}>F/T Setting Target</th>
-                <td>Vertical (Z)</td>
+                <th className="ft-item" rowSpan={3}>F/T Setting Target</th>
+                <td>Global X</td>
+                <td>m</td>
+                {SIDES.map((side) => <td key={side}>{show(shownTargetGlobalX[side], 4)}</td>)}
+              </tr>
+              <tr className="ft-result">
+                <td>Global Y</td>
+                <td>m</td>
+                {SIDES.map((side) => <td key={side}>{show(shownTargetGlobalY[side], 4)}</td>)}
+              </tr>
+              <tr className="ft-result">
+                <td>Z</td>
                 <td>m</td>
                 {SIDES.map((side) => <td key={side}>{show(shownTargetZ[side], 4)}</td>)}
               </tr>
-              <tr className="ft-result">
-                <td>Lateral (Y)</td>
-                <td>m</td>
-                {SIDES.map((side) => <td key={side}>{show(shownTargetY[side], 4)}</td>)}
-              </tr>
             </tbody>
           </table>
-          <div className="ft-actions">
-            <button type="button" className="ft-approve" disabled={!gate.ok || approvalPhase !== "idle"} onClick={() => { setConfirmSurvey(false); setDialog("approve") }}>Approve for Casting</button>
-            <button type="button" className="ft-cancel" disabled={!locked || approvalPhase !== "idle"} onClick={() => { setReason(""); setDialog("cancel") }}>Cancel Approval</button>
-            <button type="button" className="ft-export" disabled={!activeApproval || approvalPhase !== "idle"} onClick={() => { void exportPdf() }}>{approvalPhase === "exporting" ? "Exporting..." : "Export PDF"}</button>
-          </div>
+          {showEngineeringActions ? (
+            <div className="ft-actions">
+              <button type="button" className="ft-approve" disabled={!canApproveCasting || !gate.ok || approvalPhase !== "idle"} onClick={() => { setConfirmSurvey(false); setDialog("approve") }}>Approve for Casting</button>
+              <button type="button" className="ft-cancel" disabled={!canCancelCasting || !activeApproval || approvalPhase !== "idle"} onClick={() => { setReason(""); setDialog("cancel") }}>Cancel Approval</button>
+              {showEngineeringExports ? (
+                <button type="button" className="ft-export" disabled={!canExport("ft-casting-pdf") || !activeApproval || approvalPhase !== "idle"} onClick={() => { void exportPdf() }}>{approvalPhase === "exporting" ? "Exporting..." : "Export PDF"}</button>
+              ) : null}
+            </div>
+          ) : null}
           {!locked && !gate.ok && gate.message !== "This F/T setting is already approved for casting." ? <p className="note">{gate.message}</p> : null}
           {gate.ok && gate.missingSurvey ? <p className="note warn">No submitted survey record is available for the existing segment. Approval will ask for confirmation.</p> : null}
+          </div>
         </section>
-        </div>
-        <FormSettingSheet
+      </div>}
+      {selection.notice ? null : <div className="ft-preview">
+        <FittedTravellerDrawing
+          existingLabel={selfReferenced ? "" : sequence.find((node) => node.id === existingId)?.label || ""}
+          nextLabel={nextId ? sequence[nextIndex]?.label || "" : ""}
+        />
+        <FittedFormSheet
           pier={sheetPier}
           segment={sheetSegment}
           date={formSettingDate(activeApproval?.approvedAt, Boolean(activeApproval))}
@@ -651,8 +803,7 @@ export function FormTravellerPanel({
           y={sheetY}
           z={sheetZ}
         />
-        </div>
-      </div>
+      </div>}
       {dialog ? (
         <div className="ft-dialog" role="dialog" aria-modal="true" aria-labelledby="ft-dialog-title">
           <form

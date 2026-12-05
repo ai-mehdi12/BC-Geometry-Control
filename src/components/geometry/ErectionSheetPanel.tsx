@@ -4,9 +4,11 @@ import { useState } from "react"
 import { controlLayoutForGroup } from "@/lib/control-layout"
 import { ERECTION_ROWS, ERECTION_SIDES, buildErectionSheet, type ErectionNode, type ErectionRowKey, type ErectionSurveyRecord, type ErectionTriple } from "@/lib/erection-sheet"
 import { fmt, picture, type AppState } from "@/lib/model"
+import { methodBDeflectionReference } from "@/lib/construction-deflection"
 import { approvedAdjustmentMm, buildSettingOutTable } from "@/lib/setting-out"
 import { chosenErectionRecords, erectionRecords } from "@/lib/survey-submission"
 import { ErectionErrorGraph } from "./ErectionErrorGraph"
+import { SavedProjectFields, type ProjectSelection } from "./SavedProjectFields"
 
 function show(value: number | null, digits: number) {
   return fmt(value, digits)
@@ -18,12 +20,15 @@ function westCenterEast(value: ErectionTriple, digits: number): [string, string,
 
 function pointText(node: ErectionNode, key: ErectionRowKey): [string, string, string] {
   if (key === "theoretical") return westCenterEast(node.theoreticalZ, 4)
-  if (key === "targetZ") return westCenterEast(node.targetZ, 4)
+  if (key === "targetX") return westCenterEast(node.targetX, 4)
   if (key === "targetY") return westCenterEast(node.targetY, 4)
-  if (key === "surveyZ") return westCenterEast(node.surveyZ, 4)
+  if (key === "targetZ") return westCenterEast(node.targetZ, 4)
+  if (key === "surveyX") return westCenterEast(node.surveyX, 4)
   if (key === "surveyY") return westCenterEast(node.surveyY, 4)
-  if (key === "errorZ") return westCenterEast(node.errorZ, 3)
-  return westCenterEast(node.errorY, 3)
+  if (key === "surveyZ") return westCenterEast(node.surveyZ, 4)
+  if (key === "errorX") return westCenterEast(node.errorX, 3)
+  if (key === "errorY") return westCenterEast(node.errorY, 3)
+  return westCenterEast(node.errorZ, 3)
 }
 
 function nodeText(node: ErectionNode, key: ErectionRowKey) {
@@ -60,17 +65,20 @@ export function ErectionSheetPanel({
   state,
   approved,
   labels,
+  selection,
   onState,
 }: {
   state: AppState
   approved: AppState
   labels: string[]
+  selection: ProjectSelection
   onState: (next: AppState) => void
 }) {
   const maxGroup = Math.max(0, labels.length - 1)
-  const groupIndex = Math.min(state.settingOut?.group || 0, maxGroup)
+  const groupIndex = Math.min(selection.bcmIndex ?? 0, maxGroup)
   const packed = controlLayoutForGroup(approved, groupIndex)
   const approvedView = picture({ ...approved, segment: { ...approved.segment, group: groupIndex } })
+  const deflectionRef = methodBDeflectionReference(approved, groupIndex)
   const settingOut = buildSettingOutTable({
     labels: packed.layout.nodes.map((node) => node.label),
     joints: packed.layout.joints,
@@ -78,6 +86,7 @@ export function ErectionSheetPanel({
     references: approvedView.group.references,
     geom: packed.geom,
     adjustmentMm: approvedAdjustmentMm(approved.settingOut, packed.key),
+    methodLocalX: deflectionRef.localX,
   })
   const records = erectionRecords(approved.surveys, packed.key)
   const [shownId, setShownId] = useState<Record<string, string>>({})
@@ -88,6 +97,18 @@ export function ErectionSheetPanel({
     settingOut,
     surveys: chosenErectionRecords(records, shownId),
   })
+  const referenceNodeIds = approvedView.group.references?.first || []
+  const graphContext = {
+    ids: packed.ids,
+    labels: packed.layout.nodes.map((node) => node.label),
+    stationX: packed.layout.localX,
+    settingOut,
+    records,
+    referenceNodeIds,
+    piers: packed.layout.piers,
+    direction: packed.layout.direction,
+    bcmLength: packed.layout.bcmLength,
+  }
   const projectName = approved.info.projectName || ""
   const packageName = approved.info.packageName || ""
   const bcmLabel = labels[groupIndex] || ""
@@ -97,13 +118,13 @@ export function ErectionSheetPanel({
     const latest = choices[choices.length - 1]?.recordId || ""
     return (
       <select
-        className="erection-stage"
+        className="erection-stage view-nav"
         aria-label={`Submitted survey for ${node.label}`}
         value={shownId[node.id] || latest}
         onChange={(event) => setShownId((current) => ({ ...current, [node.id]: event.target.value }))}
       >
-        {choices.map((record) => (
-          <option key={record.recordId || record.stageId} value={record.recordId}>{choiceLabel(record, choices)}</option>
+        {choices.map((record, index) => (
+          <option key={`${record.recordId || record.stageId}-${index}`} value={record.recordId}>{choiceLabel(record, choices)}</option>
         ))}
       </select>
     )
@@ -112,26 +133,18 @@ export function ErectionSheetPanel({
     <div className="erection-page">
       <aside className="erection-side">
         <div className="erection-fields">
-          <label htmlFor="er-project">Project</label>
-          <input id="er-project" readOnly value={projectName} />
-          <label htmlFor="er-package">Package</label>
-          <input id="er-package" readOnly value={packageName} />
-          <label htmlFor="er-group">BCM</label>
-          <select id="er-group" value={String(groupIndex)} onChange={(event) => onState({ ...state, settingOut: { ...state.settingOut, group: Number(event.target.value) || 0 } })}>
-            {labels.map((label, index) => (
-              <option key={index} value={String(index)}>{label}</option>
-            ))}
-          </select>
+          <SavedProjectFields idPrefix="er" selection={selection} />
         </div>
       </aside>
-      <div className="erection-divider" />
-      <div className="erection-main">
-        <div className="table-head">
-          <h2>Geometry Control Sheet — Erection Control and Survey History</h2>
-        </div>
+      {selection.notice ? <p className="note scope-note">{selection.notice}</p> : <div className="erection-divider" />}
+      {selection.notice ? null : <div className="erection-main">
         <p className="note">Project: {projectName || "—"} · Package: {packageName || "—"} · BCM: {bcmLabel || "—"}</p>
-        <p className="note">Station and theoretical elevation stay visible from the approved geometry. Control line, target elevation, survey, erection error, temperature, survey date, and construction stage appear after Submit Survey. Each segment shows its one saved survey record.</p>
-        <div className="table-wrap erection-grid">
+        <p className="note">Station and theoretical elevation stay visible from the approved geometry. Control line, target coordinates, survey coordinates, erection error, temperature, survey date, and construction stage appear after Submit Survey. Rows 4–6 use the global X/Y/Z saved with each survey submission. Each segment shows its one saved survey record.</p>
+        <div className="erection-coord-block">
+          <div className="erection-coord-title">
+            <h2>Geometry Control Sheet — Erection Control and Survey History</h2>
+          </div>
+          <div className="table-wrap erection-grid">
           <table className="erection-table">
             <thead>
               <tr>
@@ -139,13 +152,13 @@ export function ErectionSheetPanel({
                 <th className="sticky-desc" rowSpan={2}>Description</th>
                 <th className="sticky-unit" rowSpan={2}>Unit</th>
                 {sheet.nodes.map((node) => (
-                  <th key={node.id || node.label} className="group" colSpan={3}>{node.label}</th>
+                  <th key={node.id || node.label} className="group er-node-head" colSpan={3}>{node.label}</th>
                 ))}
               </tr>
               <tr>
                 {sheet.nodes.map((node) => (
                   ERECTION_SIDES.map((side) => (
-                    <th key={`${node.id}-${side}`} className="side">{side}</th>
+                    <th key={`${node.id}-${side}`} className={`side er-side-${side.toLowerCase()}`}>{side}</th>
                   ))
                 ))}
               </tr>
@@ -169,36 +182,14 @@ export function ErectionSheetPanel({
               ))}
             </tbody>
           </table>
+          </div>
         </div>
         <div className="erection-graphs">
-          <ErectionErrorGraph
-            title="Vertical Erection Error (mm)"
-            yLabel="Vertical Error (mm)"
-            errorLabel="Vertical Error"
-            labels={sheet.nodes.map((node) => node.label)}
-            stationX={sheet.nodes.map((node) => node.stationX)}
-            centerErrors={sheet.nodes.map((node) => node.errorZ.center)}
-            stageNames={sheet.nodes.map((node) => node.stageName)}
-            surveyedOn={sheet.nodes.map((node) => node.surveyedOn)}
-            piers={packed.layout.piers}
-            direction={packed.layout.direction}
-            bcmLength={packed.layout.bcmLength}
-          />
-          <ErectionErrorGraph
-            title="Lateral Erection Error (mm)"
-            yLabel="Lateral Error (mm)"
-            errorLabel="Lateral Error"
-            labels={sheet.nodes.map((node) => node.label)}
-            stationX={sheet.nodes.map((node) => node.stationX)}
-            centerErrors={sheet.nodes.map((node) => node.errorY.center)}
-            stageNames={sheet.nodes.map((node) => node.stageName)}
-            surveyedOn={sheet.nodes.map((node) => node.surveyedOn)}
-            piers={packed.layout.piers}
-            direction={packed.layout.direction}
-            bcmLength={packed.layout.bcmLength}
-          />
+          <ErectionErrorGraph heading="Vertical Alignment" errorLabel="Vertical Error" errorKind="vertical" graphContext={graphContext} />
+          <ErectionErrorGraph heading="Lateral Alignment" errorLabel="Lateral Error" errorKind="lateral" graphContext={graphContext} />
         </div>
       </div>
+      }
     </div>
   )
 }

@@ -42,6 +42,9 @@ next-env.d.ts
 
 # approved project shared by every browser on this computer
 /data/shared-project.json
+/data/users.json
+/data/auth-sessions.json
+/data/login-rate-limits.json
 /data/backups/
 /data/survey-records-backup-*.json
 

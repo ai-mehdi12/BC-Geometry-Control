@@ -8,6 +8,8 @@ import {
   formTravellerChanged,
   ftRecordNeedsReview,
   isSelfReferencedNode,
+  ftDisplayTargetGlobalY,
+  ftSettingOutGlobal,
   ftSettingTargetY,
   ftSettingTargetZ,
   ftSurveyChoiceLabel,
@@ -16,7 +18,7 @@ import {
 import { CASTING_TAB_LABELS } from "../src/lib/navigation"
 import { applyProject, applySaved, freshState } from "../src/lib/model"
 import { buildSettingOutTable } from "../src/lib/setting-out"
-import { chosenErectionRecords } from "../src/lib/survey-submission"
+import { chosenErectionRecords, surveyGlobalFromSnapshot } from "../src/lib/survey-submission"
 
 test("the F/T subtab follows Erection Control and Survey History", () => {
   assert.deepEqual(CASTING_TAB_LABELS, ["Setting Out Coordinates", "Erection Control and Survey History", "F/T Setting Target"])
@@ -67,6 +69,11 @@ test("the selected submitted record supplies the history rows", () => {
     surveyedOn: "2026-11-18",
     targetZ: { center: 25.003, east: 25.003, west: 25.003 },
     targetY: { center: 0, east: 4.25, west: -4.25 },
+    targetGlobalX: { west: -1, center: 0, east: 1 },
+    targetGlobalY: { west: -4, center: 0, east: 4 },
+    surveyX: { west: -1, center: 0, east: 1 },
+    surveyY: { west: -4, center: 0, east: 4 },
+    surveyZ: { west: 25.001, center: 25.003, east: 25.004 },
   }
   const newer: ErectionSurveyRecord = {
     ...older,
@@ -101,12 +108,62 @@ test("the selected submitted record supplies the history rows", () => {
   assert.equal(node.stageName, "CS101_PierTable_Complete")
   assert.equal(node.surveyedOn, "2026-11-18")
   assert.deepEqual(node.targetZ, older.targetZ)
-  assert.deepEqual(node.targetY, older.targetY)
+  assert.deepEqual(node.targetY, older.targetGlobalY)
   assert.equal(node.surveyZ.center, 25.003)
   assert.equal(node.errorZ.center, 0)
   assert.equal(node.targetZ.center === 90 + 3 / 1000, false)
   const labels = ftSurveyChoiceLabel(older, [older, newer])
   assert.match(labels, /CS101_PierTable_Complete — 2026-11-18 07:08:16/)
+})
+
+test("F/T tables read Setting Out global X/Y and keep lateral site corrections", () => {
+  const node = {
+    id: "n",
+    label: "M01",
+    localReady: true,
+    note: "",
+    global: {
+      center: { x: 100, y: 200, z: 25.227 },
+      east: { x: 102.5, y: 200, z: 25.227 },
+      west: { x: 97.5, y: 200, z: 25.227 },
+    },
+    local: {
+      center: { x: 12.5, y: 0, z: 25.227 },
+      east: { x: 12.5, y: 4.25, z: 25.227 },
+      west: { x: 12.5, y: -4.25, z: 25.227 },
+    },
+  }
+  const global = ftSettingOutGlobal(node)
+  assert.equal(global.x.center, 100)
+  assert.equal(global.y.east, 200)
+  const targetY = ftDisplayTargetGlobalY(global.y, { west: 0, center: -2, east: 3 })
+  assert.equal(targetY.center, 199.998)
+  const survey = surveyGlobalFromSnapshot({
+    id: "r",
+    projectId: "",
+    packageName: "",
+    bcmKey: "",
+    nodeId: "n",
+    nodeLabel: "",
+    stageName: "",
+    castingApprovalId: "",
+    stageId: "0",
+    controlLineMm: 0,
+    baseElevation: 25,
+    targetZ: { center: 25, east: 25, west: 25 },
+    targetY: { center: 0, east: 0, west: 0 },
+    submittedAt: "",
+    west: { x: 97.4, y: 199.9, z: 25.001 },
+    center: { x: 100.01, y: 200, z: 25.003 },
+    east: { x: 102.6, y: 200.1, z: 25.004 },
+    temperatureC: null,
+    surveyedOn: "",
+    checkedBy: "",
+    approvedBy: "",
+    reviewedBy: "",
+  })
+  assert.equal(survey.x.center, 100.01)
+  assert.equal(survey.z.west, 25.001)
 })
 
 test("setting-out Z is used once and the control line is not added", () => {
@@ -118,6 +175,7 @@ test("setting-out Z is used once and the control line is not added", () => {
     geom: null,
     adjustmentMm: 0,
     approvedCambers: [4],
+    methodLocalX: [12.5],
   })
   const settingZ = table.nodes[0].global.center.z
   assert.ok(settingZ != null && Math.abs(settingZ - (25.223 + 4 / 1000)) < 1e-12)

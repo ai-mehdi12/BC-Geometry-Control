@@ -211,7 +211,13 @@ export function ControlLineGraph({
             <text x={box.margin.left + box.plotWidth / 2} y={size.height - 8} textAnchor="middle" fontSize={12} fill="#1c1c1c">
               X (m)
             </text>
-            <text transform={`translate(16 ${box.margin.top + box.plotHeight / 2}) rotate(-90)`} textAnchor="middle" fontSize={12} fill="#1c1c1c">
+            <text
+              transform={`translate(${box.margin.left - 44} ${box.margin.top + box.plotHeight / 2}) rotate(-90)`}
+              textAnchor="middle"
+              fontSize={12}
+              fontWeight={600}
+              fill="#17365d"
+            >
               Control Line (mm)
             </text>
           </svg>

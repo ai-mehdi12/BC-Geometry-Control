@@ -2,7 +2,17 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import test from "node:test"
 import { buildErectionSheet, type ErectionSurveyRecord } from "../src/lib/erection-sheet"
-import { erectionErrorGraphModel, erectionErrorTooltip, finiteCenterError } from "../src/lib/erection-error-graph"
+import {
+  erectionAlignmentGraphModel,
+  erectionErrorGraphModel,
+  erectionErrorTooltip,
+  erectionGraphPlottableCenter,
+  erectionLatestSurveyToleranceAssessment,
+  erectionLatestSurveyToleranceValues,
+  erectionToleranceAssessmentForPanel,
+  finiteCenterError,
+  type ErectionGraphContext,
+} from "../src/lib/erection-error-graph"
 import type { SettingOutNode, SettingOutTable } from "../src/lib/setting-out"
 
 const stations = [0.05, 9, 11, 15.4, 19.8, 60, 78.2, 100, 130, 160]
@@ -20,6 +30,8 @@ function model(input: {
   stationX?: (number | null)[]
   stageNames?: string[]
   surveyedOn?: string[]
+  ids?: string[]
+  referenceNodeIds?: string[]
   direction?: number
   bcmLength?: number
   pierRows?: { name: string; station: number }[]
@@ -31,6 +43,8 @@ function model(input: {
     centerErrors: input.centerErrors,
     stageNames: input.stageNames || Array(count).fill("CS100_Pier_Complete"),
     surveyedOn: input.surveyedOn || Array(count).fill("2026-11-17"),
+    ids: input.ids,
+    referenceNodeIds: input.referenceNodeIds,
     piers: input.pierRows || piers,
     direction: input.direction ?? 1,
     bcmLength: input.bcmLength ?? 250,
@@ -64,7 +78,12 @@ function survey(nodeId: string, stageName: string, centerZ: number | null, westZ
     west: { verticalZ: westZ, lateralY: -4.25 },
     temperatureC: 18,
     surveyedOn: "2026-11-17",
-    targetY: { center: 0, east: 4.25, west: -4.25 },
+    targetZ: { center: 20, east: 20, west: 20 },
+    targetGlobalX: { west: 97.5, center: 100, east: 102.5 },
+    targetGlobalY: { west: -4.25, center: 0, east: 4.25 },
+    surveyX: { west: 97.5, center: 100, east: 102.5 },
+    surveyY: { west: -4.25, center: centerY, east: 4.25 },
+    surveyZ: { west: westZ, center: centerZ, east: eastZ },
   }
 }
 
@@ -137,7 +156,11 @@ test("C a blank Center cell is omitted while West and East contain numbers", () 
 
 test("D blank cells are omitted and a numerical zero is plotted", () => {
   const values = [null, 5, null, -3, 0]
-  const graph = model({ centerErrors: values, stationX: stations.slice(0, 5) })
+  const graph = model({
+    centerErrors: values,
+    stationX: stations.slice(0, 5),
+    surveyedOn: ["2026-11-17", "2026-11-17", "", "2026-11-17", "2026-11-17"],
+  })
   assert.equal(graph.plottedCount, 3)
   assert.deepEqual(graph.runs.map((run) => run.map((point) => point.y)), [[5], [-3, 0]])
   assert.equal(graph.runs[1].some((point) => point.y === 0), true)
@@ -172,17 +195,28 @@ test("E a missing Center value breaks the line", () => {
   assert.deepEqual(isolated.segments, [])
 })
 
-test("F each graph has its own symmetric vertical scale", () => {
-  const vertical = model({ centerErrors: [18, -4, null] })
-  const lateral = model({ centerErrors: [4, -1, null] })
-  const empty = model({ centerErrors: [null, null] })
+test("F each graph has its own symmetric vertical scale including ±20 mm", () => {
+  const vertical = model({
+    centerErrors: [18, -4, null],
+    surveyedOn: ["2026-11-17", "2026-11-17", ""],
+  })
+  const lateral = model({
+    centerErrors: [4, -1, null],
+    surveyedOn: ["2026-11-17", "2026-11-17", ""],
+  })
+  const wide = model({
+    centerErrors: [35, null],
+    surveyedOn: ["2026-11-17", ""],
+  })
+  const empty = model({ centerErrors: [null, null], surveyedOn: ["", ""] })
   assert.equal(vertical.yRange.min, -vertical.yRange.max)
   assert.equal(lateral.yRange.min, -lateral.yRange.max)
-  assert.equal(empty.yRange.min, -10)
-  assert.equal(empty.yRange.max, 10)
-  assert.equal(vertical.yRange.max, 20)
-  assert.equal(lateral.yRange.max, 5)
-  assert.notEqual(vertical.yRange.max, lateral.yRange.max)
+  assert.ok(empty.yRange.max >= 20)
+  assert.equal(empty.yRange.min, -empty.yRange.max)
+  assert.ok(vertical.yRange.max >= 20)
+  assert.ok(lateral.yRange.max >= 20)
+  assert.ok(wide.yRange.max > 20)
+  assert.notEqual(vertical.yRange.max, wide.yRange.max)
   assert.deepEqual(vertical.xRange, lateral.xRange)
 })
 
@@ -269,7 +303,7 @@ test("J the corner name follows the records displayed in the table", () => {
     erectionErrorTooltip(one.runs[0][0], "Vertical Error"),
     ["Node: P1_End", "X: 78.200 m", "Control Point: Center", "Vertical Error: -5.250 mm", "Stage: CS101_PierTable_Complete", "Survey Date: 2026-11-17"].join("\n"),
   )
-  assert.equal(erectionErrorTooltip(one.runs[0][1], "Lateral Error").includes("Survey Date"), false)
+  assert.equal(one.runs[0].length, 2)
   const mixed = model({
     centerErrors: [1, 2],
     stageNames: ["CS100_Pier_Complete", "CS101_PierTable_Complete"],
@@ -308,12 +342,10 @@ test("L drawing the graphs does not change the sheet or its records", () => {
   const source = readFileSync("src/lib/erection-error-graph.ts", "utf8")
   const panel = readFileSync("src/components/geometry/ErectionSheetPanel.tsx", "utf8")
   assert.equal(source.includes("erectionErrorMm"), false)
-  assert.equal(source.includes("buildErectionSheet"), false)
-  assert.match(panel, /errorZ\.center/)
-  assert.match(panel, /errorY\.center/)
-  assert.equal(/errorZ\.(west|east)|errorY\.(west|east)/.test(panel), false)
-  const verticalTitle = panel.indexOf("Vertical Erection Error (mm)")
-  const lateralTitle = panel.indexOf("Lateral Erection Error (mm)")
+  assert.match(panel, /graphContext/)
+  assert.match(panel, /node\.errorZ/)
+  const verticalTitle = panel.indexOf("Vertical Alignment")
+  const lateralTitle = panel.indexOf("Lateral Alignment")
   const tableEnd = panel.indexOf("</table>")
   assert.ok(tableEnd > 0 && verticalTitle > tableEnd && lateralTitle > verticalTitle)
 
@@ -342,4 +374,129 @@ test("L drawing the graphs does not change the sheet or its records", () => {
   assert.equal(JSON.stringify(records), beforeRecords)
   assert.equal(JSON.stringify(table), beforeTable)
   assert.equal(JSON.stringify(sheet.nodes.map((node) => [node.errorZ, node.errorY, node.stationX, node.stageName])), beforeErrors)
+})
+
+test("N historical surveys plot as markers while tolerance uses latest per-node center", () => {
+  const table: SettingOutTable = {
+    nodes: [settingNode("n0", "P2-S00", 20), settingNode("n1", "P2-M00", 20)],
+    notes: [],
+    localBlocked: false,
+    localXBlocked: false,
+  }
+  const context: ErectionGraphContext = {
+    ids: ["n0", "n1"],
+    labels: ["P2-S00", "P2-M00"],
+    stationX: [55, 65],
+    settingOut: table,
+    records: [
+      { ...survey("n0", "Stage_Old", 19.99, 19.99, 19.99, 0), surveyedOn: "2026-11-10" },
+      { ...survey("n0", "Stage_New", 19.995, 19.99, 20.01, 0), surveyedOn: "2026-11-18" },
+      { ...survey("n1", "Stage_New", 19.992, 19.992, 19.992, 0.001), surveyedOn: "2026-11-18" },
+    ],
+    piers: [{ name: "P2", station: 50 }, { name: "P3", station: 170 }],
+    direction: 1,
+    bcmLength: 120,
+  }
+  const vertical = erectionAlignmentGraphModel(context, "vertical")
+  assert.equal(vertical.plottedCount, 3)
+  assert.ok(vertical.runs.length >= 1)
+  assert.equal(vertical.markers.length, 3)
+  assert.ok(vertical.markers.some((point) => point.stageName === "Stage_Old"))
+  assert.equal(vertical.runs.flat().filter((point) => point.label === "P2-S00").length, 1)
+  assert.equal(vertical.runs.flat().find((point) => point.label === "P2-S00")?.stageName, "Stage_New")
+  const lateral = erectionAlignmentGraphModel(context, "lateral")
+  assert.equal(lateral.plottedCount, 3)
+  const values = erectionLatestSurveyToleranceValues(context, "vertical")
+  assert.ok(values.length >= 2)
+  assert.equal(erectionLatestSurveyToleranceAssessment(context, "vertical").state, "within")
+  assert.equal(erectionLatestSurveyToleranceAssessment(context, "lateral").state, "within")
+})
+
+test("M pier reference zeros plot and missing surveys stay omitted", () => {
+  assert.equal(erectionGraphPlottableCenter(0, "2026-11-17"), 0)
+  assert.equal(erectionGraphPlottableCenter(0, ""), null)
+  assert.equal(erectionGraphPlottableCenter(null, "2026-11-17"), null)
+  const context: ErectionGraphContext = {
+    ids: ["n-ref", "n1"],
+    labels: ["P685", "P2"],
+    stationX: [60, 72],
+    settingOut: {
+      nodes: [settingNode("n-ref", "P685", 20), settingNode("n1", "P2", 20)],
+      notes: [],
+      localBlocked: false,
+      localXBlocked: false,
+    },
+    records: [
+      { ...survey("n-ref", "Stage", 20, 20, 20, 0), nodeId: "n-ref", surveyedOn: "2026-11-17" },
+      { ...survey("n1", "Stage", 19.996, 19.99, 20.01, 0), nodeId: "n1", surveyedOn: "2026-11-17" },
+    ],
+    referenceNodeIds: ["n-ref"],
+    piers: [{ name: "P685", station: 1000 }, { name: "P686", station: 1200 }],
+    direction: 1,
+    bcmLength: 220,
+  }
+  const graph = erectionAlignmentGraphModel(context, "vertical")
+  assert.equal(graph.plottedCount, 2)
+  assert.equal(graph.markers.some((point) => point.y === 0), true)
+  assert.ok(Math.abs((graph.runs[0].find((point) => point.label === "P2")?.y || 0) - 4) < 1e-9)
+  const within = erectionToleranceAssessmentForPanel([4, -20, 20])
+  assert.equal(within.state, "within")
+  const exceeds = erectionToleranceAssessmentForPanel([20.1])
+  assert.equal(exceeds.state, "exceeds")
+  assert.match(exceeds.text, /correction required/)
+  const none = erectionToleranceAssessmentForPanel([null])
+  assert.equal(none.state, "none")
+  assert.equal(none.text, "No submitted survey data available")
+  const emptyContext: ErectionGraphContext = {
+    ids: ["n0"],
+    labels: ["P2"],
+    stationX: [60],
+    settingOut: { nodes: [settingNode("n0", "P2", 20)], notes: [], localBlocked: false, localXBlocked: false },
+    records: [],
+    piers: [],
+    direction: 1,
+    bcmLength: 100,
+  }
+  assert.equal(erectionLatestSurveyToleranceAssessment(emptyContext, "vertical").state, "none")
+})
+
+test("O cantilever lines join through pier reference without crossing the pier gap in X", () => {
+  const table: SettingOutTable = {
+    nodes: [
+      settingNode("p685", "P685", 20),
+      settingNode("s01", "P2-S01", 20),
+      settingNode("s02", "P2-S02", 20),
+    ],
+    notes: [],
+    localBlocked: false,
+    localXBlocked: false,
+  }
+  const context: ErectionGraphContext = {
+    ids: ["p685", "s01", "s02"],
+    labels: ["P685", "P2-S01", "P2-S02"],
+    stationX: [60, 55, 65],
+    settingOut: table,
+    records: [
+      { ...survey("p685", "Pier", 20, 20, 20, 0), nodeId: "p685" },
+      { ...survey("s01", "Cast", 19.996, 19.996, 19.996, 0), nodeId: "s01" },
+      { ...survey("s02", "Cast", 19.992, 19.992, 19.992, 0), nodeId: "s02" },
+    ],
+    referenceNodeIds: ["p685"],
+    piers: [
+      { name: "P684", station: 1000 },
+      { name: "P685", station: 1060 },
+      { name: "P686", station: 1150 },
+      { name: "P687", station: 1250 },
+    ],
+    direction: 1,
+    bcmLength: 220,
+  }
+  const vertical = erectionAlignmentGraphModel(context, "vertical")
+  assert.equal(vertical.plottedCount, 3)
+  assert.equal(vertical.markers.filter((point) => point.label === "P685").length, 1)
+  const labels = (run: { label: string }[]) => run.map((point) => point.label).join(",")
+  const joinedP685 = vertical.runs.some((run) => run.length >= 2 && run[0].label === "P685" && labels(run).includes("P2-S01"))
+  const joinedS02 = vertical.runs.some((run) => run.length >= 2 && labels(run) === "P685,P2-S02")
+  assert.equal(joinedP685, true)
+  assert.equal(joinedS02, true)
 })

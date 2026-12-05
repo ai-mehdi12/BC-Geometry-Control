@@ -3,6 +3,8 @@
  * This module reads the saved F/T record and does not recalculate its targets.
  */
 
+import { canApproveCasting, canCancelCasting } from "./auth/permissions"
+import type { UserRole } from "./auth/roles"
 import { normalizeFormTraveller, type FtRecord, type FtState, type FtTriple } from "./form-traveller"
 import type { FormSettingSnapshot } from "./form-setting-sheet"
 
@@ -113,13 +115,21 @@ export function castingActorId(actor: CastingActor | null | undefined) {
   return id || UNASSIGNED_ACTOR
 }
 
-/** Future role checks connect here. No role is enforced yet. */
-export function authorizeCastingApproval(_actor: CastingActor | null | undefined): { ok: true } | { ok: false; message: string } {
+/** Role authority is enforced before approval is written to the project record. */
+export function authorizeCastingApproval(
+  _actor: CastingActor | null | undefined,
+  role?: UserRole | null,
+): { ok: true } | { ok: false; message: string } {
+  if (role && !canApproveCasting(role)) return { ok: false, message: "Only a Supervisor can approve casting." }
   return { ok: true }
 }
 
-/** Future cancellation authority connects here. Approval and cancellation stay separate. */
-export function authorizeCastingCancellation(_actor: CastingActor | null | undefined): { ok: true } | { ok: false; message: string } {
+/** Role authority is enforced before cancellation is written to the project record. */
+export function authorizeCastingCancellation(
+  _actor: CastingActor | null | undefined,
+  role?: UserRole | null,
+): { ok: true } | { ok: false; message: string } {
+  if (role && !canCancelCasting(role)) return { ok: false, message: "Only a Supervisor can cancel casting approval." }
   return { ok: true }
 }
 
@@ -295,12 +305,13 @@ export function approveCastingRecord(input: {
   nextLabel: string
   formSetting?: FormSettingSnapshot | null
   actor?: CastingActor | null
+  role?: UserRole | null
   approvedAt?: string
   confirmMissingSurvey?: boolean
   /** Initial reference node. Previous joint, survey, and erection-error fields are not stored. */
   selfReferenced?: boolean
 }): { ok: true; state: CastingApprovalState; approval: CastingApproval } | { ok: false; message: string } {
-  const allowed = authorizeCastingApproval(input.actor)
+  const allowed = authorizeCastingApproval(input.actor, input.role)
   if (!allowed.ok) return allowed
   const current = normalizeCastingApprovals(input.state)
   const projectId = String(input.record.projectId || "")
@@ -369,9 +380,10 @@ export function cancelCastingApproval(input: {
   nextNodeId: string
   reason: string
   actor?: CastingActor | null
+  role?: UserRole | null
   cancelledAt?: string
 }): { ok: true; state: CastingApprovalState; approval: CastingApproval } | { ok: false; message: string } {
-  const allowed = authorizeCastingCancellation(input.actor)
+  const allowed = authorizeCastingCancellation(input.actor, input.role)
   if (!allowed.ok) return allowed
   const reason = String(input.reason || "").trim()
   if (!reason) return { ok: false, message: "Enter a reason for cancelling the casting approval." }

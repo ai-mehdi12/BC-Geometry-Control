@@ -63,10 +63,12 @@ export function NumberCell({ id, value, digits, empty, min0, readOnly, hidden, c
 export function TextCell({
   value,
   className,
+  readOnly,
   onValue,
 }: {
   value: string
   className?: string
+  readOnly?: boolean
   onValue: (value: string) => void
 }) {
   const [text, setText] = useState<string | null>(null)
@@ -78,9 +80,13 @@ export function TextCell({
     <input
       ref={inputRef}
       className={className}
+      readOnly={readOnly}
       value={text ?? value}
-      onFocus={() => setText(value)}
+      onFocus={() => {
+        if (!readOnly) setText(value)
+      }}
       onChange={(event) => {
+        if (readOnly) return
         setText(event.target.value)
         onValue(event.target.value)
       }}

@@ -2,34 +2,26 @@
 
 import { useEffect, useId, useRef, useState } from "react"
 import { axisScale, axisTicks, formatAxisTick, graphPlotBox } from "@/lib/control-line-graph"
-import { erectionErrorGraphModel, erectionErrorTooltip } from "@/lib/erection-error-graph"
+import {
+  erectionAlignmentGraphModel,
+  erectionErrorTooltip,
+  erectionLatestSurveyToleranceAssessment,
+  FABRICATION_TOLERANCE_MM,
+  type ErectionGraphContext,
+} from "@/lib/erection-error-graph"
 
 type Props = {
-  title: string
-  yLabel: string
+  heading: string
   errorLabel: string
-  labels: string[]
-  stationX: (number | null)[]
-  centerErrors: (number | null)[]
-  stageNames: string[]
-  surveyedOn: string[]
-  piers: { name?: string; station?: number }[]
-  direction: number
-  bcmLength: number
+  errorKind: "vertical" | "lateral"
+  graphContext: ErectionGraphContext
 }
 
 export function ErectionErrorGraph({
-  title,
-  yLabel,
+  heading,
   errorLabel,
-  labels,
-  stationX,
-  centerErrors,
-  stageNames,
-  surveyedOn,
-  piers,
-  direction,
-  bcmLength,
+  errorKind,
+  graphContext,
 }: Props) {
   const frameRef = useRef<HTMLDivElement>(null)
   const clipId = useId().replace(/:/g, "")
@@ -48,17 +40,14 @@ export function ErectionErrorGraph({
     return () => observer.disconnect()
   }, [])
 
-  const model = erectionErrorGraphModel({
-    labels,
-    stationX,
-    centerErrors,
-    stageNames,
-    surveyedOn,
-    piers,
-    direction,
-    bcmLength,
-  })
-  const box = graphPlotBox(size.width || 1, size.height || 1)
+  const assessment = erectionLatestSurveyToleranceAssessment(graphContext, errorKind)
+  const model = erectionAlignmentGraphModel(graphContext, errorKind)
+  const baseBox = graphPlotBox(size.width || 1, size.height || 1)
+  const box = {
+    margin: { ...baseBox.margin, right: Math.max(56, baseBox.margin.right) },
+    plotWidth: Math.max(1, (size.width || 1) - baseBox.margin.left - Math.max(56, baseBox.margin.right)),
+    plotHeight: baseBox.plotHeight,
+  }
   const xTicks = axisTicks(model.xRange.min, model.xRange.max, Math.max(2, Math.round(box.plotWidth / 80)))
   const yTicks = axisTicks(model.yRange.min, model.yRange.max, Math.max(2, Math.round(box.plotHeight / 36)))
   const xMinor = minorTicks(xTicks.step, xTicks.ticks, model.xRange, box.plotWidth)
@@ -77,12 +66,18 @@ export function ErectionErrorGraph({
     return { left: Math.max(8, left), top: Math.max(8, top) }
   }
 
+  const labelX = box.margin.left + box.plotWidth + 6
+  const tolOnScale = (mm: number) => mm >= model.yRange.min - 1e-9 && mm <= model.yRange.max + 1e-9
+
   return (
     <section className="erection-error-graph">
-      <h3>{title}</h3>
+      <div className="erection-graph-header">
+        <div className="erection-graph-heading">{heading}</div>
+        <p className={`erection-graph-assessment ${assessment.state}`}>{assessment.text}</p>
+      </div>
       <div className="erection-error-plot" ref={frameRef}>
         {size.width > 0 && size.height > 0 ? (
-          <svg width={size.width} height={size.height} role="img" aria-label={title}>
+          <svg width={size.width} height={size.height} role="img" aria-label={heading}>
             <defs>
               <clipPath id={clipId}>
                 <rect x={box.margin.left} y={box.margin.top} width={box.plotWidth} height={box.plotHeight} />
@@ -103,13 +98,35 @@ export function ErectionErrorGraph({
                 <line key={`y-major-${value}`} y1={sy(value)} y2={sy(value)} x1={box.margin.left} x2={box.margin.left + box.plotWidth} stroke="#d5d5d5" />
               ))}
               <line x1={box.margin.left} x2={box.margin.left + box.plotWidth} y1={sy(0)} y2={sy(0)} stroke="#222" strokeWidth={1.25} />
+              {tolOnScale(FABRICATION_TOLERANCE_MM) ? (
+                <line
+                  x1={box.margin.left}
+                  x2={box.margin.left + box.plotWidth}
+                  y1={sy(FABRICATION_TOLERANCE_MM)}
+                  y2={sy(FABRICATION_TOLERANCE_MM)}
+                  stroke="#c4161c"
+                  strokeWidth={1.1}
+                  strokeDasharray="5 3"
+                />
+              ) : null}
+              {tolOnScale(-FABRICATION_TOLERANCE_MM) ? (
+                <line
+                  x1={box.margin.left}
+                  x2={box.margin.left + box.plotWidth}
+                  y1={sy(-FABRICATION_TOLERANCE_MM)}
+                  y2={sy(-FABRICATION_TOLERANCE_MM)}
+                  stroke="#c4161c"
+                  strokeWidth={1.1}
+                  strokeDasharray="5 3"
+                />
+              ) : null}
               {model.piers.map((pier) => (
                 <line key={`pier-${pier.name}-${pier.x}`} x1={sx(pier.x)} x2={sx(pier.x)} y1={box.margin.top} y2={box.margin.top + box.plotHeight} stroke="#111" strokeWidth={1.25} />
               ))}
-              {model.runs.map((run) =>
+              {model.runs.map((run, runIndex) =>
                 run.length > 1 ? (
                   <polyline
-                    key={`run-${run[0].index}`}
+                    key={alignmentRunKey(run, runIndex)}
                     fill="none"
                     stroke="#c4161c"
                     strokeWidth={1.5}
@@ -124,9 +141,9 @@ export function ErectionErrorGraph({
                 {model.stageTitle}
               </text>
             ) : null}
-            {model.runs.flat().map((point) => (
+            {model.markers.map((point, markerIndex) => (
               <g
-                key={`point-${point.index}`}
+                key={alignmentMarkerKey(point, markerIndex)}
                 data-node={point.label}
                 data-error={point.y}
                 onMouseEnter={(event) => {
@@ -163,9 +180,19 @@ export function ErectionErrorGraph({
             <text x={box.margin.left + box.plotWidth / 2} y={size.height - 8} textAnchor="middle" fontSize={12} fill="#1c1c1c">
               X (m)
             </text>
-            <text transform={`translate(16 ${box.margin.top + box.plotHeight / 2}) rotate(-90)`} textAnchor="middle" fontSize={12} fill="#1c1c1c">
-              {yLabel}
+            <text x={box.margin.left - 2} y={box.margin.top + box.plotHeight + 30} textAnchor="start" fontSize={11} fill="#444">
+              Unit is in mm
             </text>
+            {tolOnScale(FABRICATION_TOLERANCE_MM) ? (
+              <text x={labelX} y={sy(FABRICATION_TOLERANCE_MM) + 4} textAnchor="start" fontSize={11} fill="#c4161c">
+                +20 mm
+              </text>
+            ) : null}
+            {tolOnScale(-FABRICATION_TOLERANCE_MM) ? (
+              <text x={labelX} y={sy(-FABRICATION_TOLERANCE_MM) + 4} textAnchor="start" fontSize={11} fill="#c4161c">
+                -20 mm
+              </text>
+            ) : null}
           </svg>
         ) : null}
         {hover ? (
@@ -176,6 +203,19 @@ export function ErectionErrorGraph({
       </div>
     </section>
   )
+}
+
+/** Cantilever arms that share a pier reference still need distinct SVG keys. */
+function alignmentRunKey(run: { index: number; x: number; y: number }[], runIndex: number) {
+  const path = run.map((point) => `${point.index}@${point.x}:${point.y}`).join(">")
+  return `run-${runIndex}-${path}`
+}
+
+function alignmentMarkerKey(
+  point: { index: number; x: number; y: number; stageName: string; surveyedOn: string },
+  markerIndex: number,
+) {
+  return `point-${markerIndex}-${point.index}-${point.x}-${point.y}-${point.surveyedOn}-${point.stageName}`
 }
 
 function minorTicks(step: number, majors: number[], range: { min: number; max: number }, plotLength: number) {

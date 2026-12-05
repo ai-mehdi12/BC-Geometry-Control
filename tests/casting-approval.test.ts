@@ -18,7 +18,16 @@ import {
   type CastingHistory,
 } from "../src/lib/casting-approval"
 import { formSettingSheetPdf, ftCastingPdf, NO_APPROVED_FORM_SETTING_SHEET } from "../src/lib/ft-casting-report"
-import { formSettingForExport, formSettingPdfFilename, formSettingPierHeading, formSettingX } from "../src/lib/form-setting-sheet"
+import {
+  formSettingAdjustmentPdfTableBody,
+  formSettingForExport,
+  formSettingPdfFilename,
+  formSettingPierHeading,
+  formSettingSheetDisplayValues,
+  formSettingSheetTargetTable,
+  formSettingX,
+} from "../src/lib/form-setting-sheet"
+import { ftDisplayTargetGlobalX, ftDisplayTargetGlobalY } from "../src/lib/form-traveller"
 import { approveFormTraveller, defaultFormTraveller, type FtRecord, type FtState, type FtTriple } from "../src/lib/form-traveller"
 import { applyProject, applySaved, approvedPayload, freshState } from "../src/lib/model"
 
@@ -266,6 +275,13 @@ test("the casting PDF prints the frozen form setting coordinate sheet", () => {
   assert.match(approvedPdf, /West/)
   assert.match(approvedPdf, /Center/)
   assert.match(approvedPdf, /East/)
+  assert.match(approvedPdf, /F\/T SETTING ADJUSTMENTS/)
+  assert.match(approvedPdf, /Station/)
+  assert.match(approvedPdf, /Setting Out Z/)
+  assert.match(approvedPdf, /Site Adjustment Z/)
+  assert.match(approvedPdf, /25\.2270/)
+  assert.match(approvedPdf, /16\.000/)
+  assert.doesNotMatch(approvedPdf, /Lateral Y/)
   assert.match(approvedPdf, /SETTING-OUT VALUES/)
   assert.match(approvedPdf, /ENVICO/)
   assert.match(approvedPdf, /SURVEY/)
@@ -274,7 +290,6 @@ test("the casting PDF prints the frozen form setting coordinate sheet", () => {
   assert.doesNotMatch(approvedPdf, /Approval revision/)
   assert.doesNotMatch(approvedPdf, /LOCAL COORDINATES/)
   assert.doesNotMatch(approvedPdf, /A'/)
-  assert.doesNotMatch(approvedPdf, /Site Adjustment/)
   assert.doesNotMatch(approvedPdf, /NOT VALID FOR CASTING/)
   const legacy = formSettingForExport(null, {
     pier: formSettingPierHeading(first.approval.nextLabel),
@@ -328,7 +343,35 @@ test("the casting PDF prints the frozen form setting coordinate sheet", () => {
   const cancelledPdf = Buffer.from(ftCastingPdf({ approval: cancelled.approval })).toString("latin1")
   assert.match(cancelledPdf, /CANCELLED - NOT VALID FOR CASTING/)
   assert.match(cancelledPdf, /55\.0000/)
-  assert.doesNotMatch(cancelledPdf, /Site Adjustment/)
+  assert.match(cancelledPdf, /Site Adjustment Z/)
+})
+
+test("form setting adjustment PDF rows use item, unit, and center only", () => {
+  const record = savedRecord()
+  const rows = formSettingAdjustmentPdfTableBody({
+    stationLocalXCenter: 160,
+    settingOutZ: record.settingOutZ,
+    siteZ: record.siteZ,
+    wetConcreteZ: record.wetConcreteZ,
+  })
+  assert.deepEqual(
+    rows.map((row) => row[0]),
+    ["Station (X)", "Setting Out Z", "Site Adjustment Z", "F/T Deflection by WC"],
+  )
+  assert.deepEqual(
+    rows.map((row) => row[1]),
+    ["m", "m", "mm", "mm"],
+  )
+  assert.equal(rows[0][2], "160.0000")
+  assert.equal(rows[1][2], "25.2270")
+  assert.equal(rows[2][2], "5.000")
+  assert.equal(rows[3][2], "16.000")
+  const approved = approve(record)
+  assert.equal(approved.ok, true)
+  if (!approved.ok) return
+  const pdf = Buffer.from(ftCastingPdf({ approval: approved.approval, settingOutLocalXCenter: 160 })).toString("latin1")
+  assert.match(pdf, /160\.0000/)
+  assert.doesNotMatch(pdf, /Vertical Z/)
 })
 
 test("the approved survey stage is stored by id and survives cancellation", () => {
@@ -435,6 +478,50 @@ test("a self-referenced node approves without a previous survey and a dependent 
   assert.equal(dependent.ok, true)
   if (!dependent.ok) return
   assert.equal(dependent.missingSurvey, true)
+})
+
+test("approved form setting A/B/C coordinates match the exported PDF global table", () => {
+  const record = savedRecord()
+  const globalX: FtTriple = { west: 505502.968, center: 505506.709, east: 505510.455 }
+  const globalY: FtTriple = ftDisplayTargetGlobalY(
+    { west: 1588939.898, center: 1588941.9, east: 1588943.902 },
+    record.siteY,
+  )
+  const table = formSettingSheetTargetTable({ globalX: ftDisplayTargetGlobalX(globalX), globalY, targetZ: record.targetZ })
+  const sheet = {
+    pier: formSettingPierHeading("P3"),
+    segment: "P3",
+    ...table,
+  }
+  const approved = approveCastingRecord({
+    state: defaultCastingApprovals(),
+    record,
+    history,
+    bcmLabel: "P684 to P687",
+    existingLabel: "P2",
+    nextLabel: "P3",
+    formSetting: sheet,
+    actor: { userId: null },
+    approvedAt: "2026-12-03T02:00:00.000Z",
+  })
+  assert.equal(approved.ok, true)
+  if (!approved.ok) return
+  const onScreen = formSettingSheetDisplayValues(approved.approval.formSetting || sheet)
+  const pdf = formSettingSheetPdf({
+    approval: approved.approval,
+    segmentLabel: "P3",
+    stationX: 160,
+    selfReferenced: false,
+  })
+  assert.ok(pdf)
+  if (!pdf) return
+  const text = Buffer.from(pdf.bytes).toString("latin1")
+  for (const row of onScreen) {
+    assert.match(text, new RegExp(row.x.replace(".", "\\.")))
+    assert.match(text, new RegExp(row.y.replace(".", "\\.")))
+    assert.match(text, new RegExp(row.z.replace(".", "\\.")))
+  }
+  assert.doesNotMatch(text, /160\.0000/)
 })
 
 test("the form setting sheet export uses the approved snapshot and refuses a cancelled approval", () => {

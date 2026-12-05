@@ -6,6 +6,7 @@ import { formatDeflectionMm, formatTheoreticalElevationM, parseClipboardGrid, re
 import { fmt } from "@/lib/model"
 
 type Props = {
+  readOnly?: boolean
   labels: string[]
   ids: string[]
   localX: number[]
@@ -16,7 +17,7 @@ type Props = {
   onCamber: (cambers: (number | null)[]) => void
 }
 
-export function ControlLineTable({ labels, ids, localX, elevations, cambers, nodeNumbers, stages, onCamber }: Props) {
+export function ControlLineTable({ readOnly = false, labels, ids, localX, elevations, cambers, nodeNumbers, stages, onCamber }: Props) {
   const tableRef = useRef<HTMLTableElement>(null)
   const [focus, setFocus] = useState<number | null>(null)
   const [rangeEnd, setRangeEnd] = useState<number | null>(null)
@@ -46,6 +47,7 @@ export function ControlLineTable({ labels, ids, localX, elevations, cambers, nod
   }
 
   const writeCamber = (col: number, text: string) => {
+    if (readOnly) return
     const parsed = readDeflectionMm(text)
     if (parsed === undefined) return
     const next = cambers.slice()
@@ -61,6 +63,10 @@ export function ControlLineTable({ labels, ids, localX, elevations, cambers, nod
   }
 
   const onPaste = (event: React.ClipboardEvent, col: number) => {
+    if (readOnly) {
+      event.preventDefault()
+      return
+    }
     const text = event.clipboardData.getData("text/plain")
     const grid = parseClipboardGrid(text)
     if (!grid.length) return
@@ -87,14 +93,14 @@ export function ControlLineTable({ labels, ids, localX, elevations, cambers, nod
   }
 
   return (
-    <div className="deflection-table-shell">
-      <div className="table-head">
+    <div className="deflection-table-shell control-line-table">
+      <div className="deflection-table-title">
         <h2>Control line (mm)</h2>
       </div>
       <div className="table-wrap deflection-grid">
         <table ref={tableRef} className="deflection-table">
           <thead>
-            <tr>
+            <tr className="deflection-hdr-1">
               <th className="name sticky-col">Segment Label</th>
               {labels.map((label, index) => (
                 <th key={ids[index] || label} className="segment-head">
@@ -102,7 +108,7 @@ export function ControlLineTable({ labels, ids, localX, elevations, cambers, nod
                 </th>
               ))}
             </tr>
-            <tr className="x-row">
+            <tr className="x-row deflection-hdr-2">
               <th className="name sticky-col">X (m)</th>
               {labels.map((label, index) => (
                 <td key={`${ids[index]}-x`} className="num theoretical-cell">
@@ -110,7 +116,7 @@ export function ControlLineTable({ labels, ids, localX, elevations, cambers, nod
                 </td>
               ))}
             </tr>
-            <tr className="theoretical-row">
+            <tr className="theoretical-row deflection-hdr-3">
               <th className="name sticky-col">Theoretical Elevation (m)</th>
               {labels.map((label, index) => (
                 <td key={`${ids[index]}-z`} className="num theoretical-cell">
@@ -118,10 +124,13 @@ export function ControlLineTable({ labels, ids, localX, elevations, cambers, nod
                 </td>
               ))}
             </tr>
-            <tr className="camber-row">
+            <tr className="camber-row deflection-hdr-4">
               <th className="name sticky-col">Camber (mm)</th>
               {labels.map((label, index) => (
                 <td key={`${ids[index]}-camber`}>
+                  {readOnly ? (
+                    <span className="deflection-cell deflection-readonly">{cellText(index)}</span>
+                  ) : (
                   <input
                     data-col={index}
                     className="deflection-cell"
@@ -170,10 +179,11 @@ export function ControlLineTable({ labels, ids, localX, elevations, cambers, nod
                       }
                     }}
                   />
+                  )}
                 </td>
               ))}
             </tr>
-            <tr className="node-row">
+            <tr className="node-row deflection-hdr-5">
               <th className="name sticky-col">Node Number</th>
               {labels.map((label, index) => (
                 <td key={`${ids[index]}-node`} className="num theoretical-cell">

@@ -8,7 +8,7 @@ const nextConfig: NextConfig = {
   experimental: {
     agentUpgrade: "security",
   },
-  serverExternalPackages: ["@mlightcad/libredwg-web"],
+  serverExternalPackages: ["@mlightcad/libredwg-web", "@neondatabase/serverless"],
   turbopack: {
     root: path.join(__dirname),
     rules: {

@@ -17,6 +17,7 @@ import {
 type CellAddress = { row: number; col: number }
 
 type Props = {
+  readOnly?: boolean
   labels: string[]
   localX: number[]
   theoreticalElevations: (number | null)[]
@@ -67,7 +68,7 @@ function syncLabels(group: DeflectionGroupData, labels: string[]): DeflectionGro
   return { nodes, stages }
 }
 
-export function ConstructionDeflectionTable({ labels, localX, theoreticalElevations, group, onChange }: Props) {
+export function ConstructionDeflectionTable({ readOnly = false, labels, localX, theoreticalElevations, group, onChange }: Props) {
   const tableRef = useRef<HTMLTableElement>(null)
   const data = syncLabels(group, labels)
   const [focus, setFocus] = useState<CellAddress | null>(null)
@@ -105,6 +106,7 @@ export function ConstructionDeflectionTable({ labels, localX, theoreticalElevati
   }
 
   const setCellValue = (row: number, col: number, text: string) => {
+    if (readOnly) return
     if (row === ROW_X || row === ROW_THEORETICAL) return
     const next = ensureStageLengths(structuredClone(data), columnCount)
     if (row === ROW_NODES) {
@@ -124,6 +126,7 @@ export function ConstructionDeflectionTable({ labels, localX, theoreticalElevati
   }
 
   const applyPaste = (start: CellAddress, grid: string[][]) => {
+    if (readOnly) return
     if (!grid.length || start.row === ROW_X || start.row === ROW_THEORETICAL) return
     const next = ensureStageLengths(structuredClone(data), columnCount)
     const startRow = start.row
@@ -160,6 +163,10 @@ export function ConstructionDeflectionTable({ labels, localX, theoreticalElevati
   }
 
   const onPaste = (event: React.ClipboardEvent, row: number, col: number) => {
+    if (readOnly) {
+      event.preventDefault()
+      return
+    }
     if (row === ROW_X || row === ROW_THEORETICAL) {
       event.preventDefault()
       return
@@ -295,6 +302,13 @@ export function ConstructionDeflectionTable({ labels, localX, theoreticalElevati
     textAlign: "left" | "right" = "right",
   ) => {
     const key = keyFor(row, col)
+    if (readOnly) {
+      return (
+        <span className={`${className} deflection-readonly`} style={{ textAlign, display: "block" }}>
+          {cellText(row, col, value)}
+        </span>
+      )
+    }
     return (
       <input
         data-row={row}
@@ -302,6 +316,7 @@ export function ConstructionDeflectionTable({ labels, localX, theoreticalElevati
         className={className}
         style={{ textAlign }}
         inputMode={inputMode}
+        readOnly={readOnly}
         value={cellText(row, col, value)}
         onFocus={() => {
           const address = { row, col }
@@ -329,20 +344,24 @@ export function ConstructionDeflectionTable({ labels, localX, theoreticalElevati
   }
 
   return (
-    <div className="deflection-table-shell">
-      <div className="table-head">
+    <div className="deflection-table-shell construction-deflection-table">
+      <div className="deflection-table-title">
         <h2>Construction stage deflections (mm)</h2>
-        <button type="button" onClick={addStage}>
-          Add stage
-        </button>
-        <button type="button" onClick={removeStage}>
-          Delete stage
-        </button>
+        {!readOnly ? (
+          <>
+            <button type="button" className="defl-add" onClick={addStage}>
+              Add stage
+            </button>
+            <button type="button" className="defl-delete" onClick={removeStage}>
+              Delete stage
+            </button>
+          </>
+        ) : null}
       </div>
       <div className="table-wrap deflection-grid">
         <table ref={tableRef} className="deflection-table">
           <thead>
-            <tr>
+            <tr className="deflection-hdr-1">
               <th className="name sticky-col">Segment label</th>
               {labels.map((label) => (
                 <th key={label} className="segment-head">
@@ -350,7 +369,7 @@ export function ConstructionDeflectionTable({ labels, localX, theoreticalElevati
                 </th>
               ))}
             </tr>
-            <tr className="x-row">
+            <tr className="x-row deflection-hdr-2">
               <th className="name sticky-col">X (m)</th>
               {labels.map((label, index) => (
                 <td key={`${label}-x`} className="num theoretical-cell">
@@ -358,7 +377,7 @@ export function ConstructionDeflectionTable({ labels, localX, theoreticalElevati
                 </td>
               ))}
             </tr>
-            <tr className="theoretical-row">
+            <tr className="theoretical-row deflection-hdr-3">
               <th className="name sticky-col">Theoretical Elevation (m)</th>
               {labels.map((label, index) => (
                 <td key={`${label}-theoretical`} className="num theoretical-cell">
@@ -366,7 +385,7 @@ export function ConstructionDeflectionTable({ labels, localX, theoreticalElevati
                 </td>
               ))}
             </tr>
-            <tr className="node-row">
+            <tr className="node-row deflection-hdr-4">
               <th className="name sticky-col">Node number</th>
               {labels.map((label, index) => (
                 <td key={`${label}-node`}>

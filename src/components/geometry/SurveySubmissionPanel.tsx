@@ -1,6 +1,7 @@
 "use client"
 
 import { useState } from "react"
+import { createPortal } from "react-dom"
 import { activeCastingApproval, approvedSurveyStage, castingApprovalsFor } from "@/lib/casting-approval"
 import { deflectionGroupForState, methodBDeflectionReference, parseClipboardGrid } from "@/lib/construction-deflection"
 import { controlLayoutForGroup } from "@/lib/control-layout"
@@ -9,8 +10,11 @@ import { readReferences } from "@/lib/geometry/casting-reference"
 import { fmt, picture, readNumber, type AppState } from "@/lib/model"
 import { buildErectionSheet, targetElevationM } from "@/lib/erection-sheet"
 import { erectionHistoryPdf, erectionHistoryPdfFilename } from "@/lib/erection-history-report"
-import { formSettingPierHeading, formSettingPierName, formSettingX } from "@/lib/form-setting-sheet"
+import { formatCastingApprovalDateDisplay, formSettingPierHeading, formSettingPierName } from "@/lib/form-setting-sheet"
+import { useAuth } from "@/components/auth/AuthProvider"
+import { guardExport } from "@/lib/auth/export-guard"
 import { BoxGirderSurveyDiagram } from "@/components/geometry/BoxGirderSurveyDiagram"
+import { SavedProjectFields, type ProjectSelection } from "./SavedProjectFields"
 import { isSelfReferencedNode } from "@/lib/form-traveller"
 import { formSettingSheetPdf, formTravellerImageDataUrl, NO_APPROVED_FORM_SETTING_SHEET } from "@/lib/ft-casting-report"
 import { adjustedElevation, approvedAdjustmentMm, buildSettingOutTable } from "@/lib/setting-out"
@@ -25,7 +29,10 @@ import {
   pasteSurveyCoordinates,
   segmentSurveyDate,
   segmentSurveyStatus,
+  cancelNodeSurvey,
   submitNodeSurvey,
+  surveyTargetGlobalReady,
+  surveyTargetGlobalXY,
   withSurveyGroup,
   writeSurveyDraft,
   type SurveyDraft,
@@ -88,23 +95,29 @@ export function SurveySubmissionPanel({
   state,
   approved,
   labels,
+  selection,
   onState,
   onSubmit,
 }: {
   state: AppState
   approved: AppState
   labels: string[]
+  selection: ProjectSelection
   onState: (next: AppState) => void
   onSubmit: (surveys: SurveyState) => Promise<{ ok: boolean; message: string }>
 }) {
+  const { user, canEditSurvey, canSubmitSurvey, canCancelSurvey, canExport, showSurveyExports } = useAuth()
   const [edit, setEdit] = useState<{ key: string; text: string } | null>(null)
   const [pasteAt, setPasteAt] = useState<{ side: SurveySide; field: SurveyField }>({ side: "west", field: "x" })
   const [phase, setPhase] = useState<"idle" | "submitting" | "done" | "error">("idle")
   const [message, setMessage] = useState("")
   const [exporting, setExporting] = useState<"history" | "sheet" | null>(null)
+  const [cancelDialog, setCancelDialog] = useState(false)
+  const [cancelPhase, setCancelPhase] = useState<"idle" | "cancelling">("idle")
+  const [cancelError, setCancelError] = useState("")
   const [formNodeId, setFormNodeId] = useState<string | null>(null)
   const maxGroup = Math.max(0, labels.length - 1)
-  const groupIndex = Math.min(state.surveys?.group || 0, maxGroup)
+  const groupIndex = Math.min(selection.bcmIndex ?? 0, maxGroup)
   const packed = controlLayoutForGroup(approved, groupIndex)
   const reference = methodBDeflectionReference(approved, groupIndex)
   const approvedView = picture({ ...approved, segment: { ...approved.segment, group: groupIndex } })
@@ -133,6 +146,7 @@ export function SurveySubmissionPanel({
     references: refs,
     geom: packed.geom,
     adjustmentMm,
+    methodLocalX: reference.localX,
   })
   const ids = packed.ids
   const nodeLabels = packed.layout.nodes.map((node) => node.label)
@@ -162,23 +176,24 @@ export function SurveySubmissionPanel({
   const stage = fixedStage ? stages.find((item) => item.id === fixedStage.stageId) || null : null
   const settingNode = settingOut.nodes.find((node) => node.id === activeId)
   const baseElevation = activeIndex >= 0 ? adjustedElevation(packed.layout.joints[activeIndex]?.z, adjustmentMm) : null
-  const targetY = {
-    west: stage && settingNode?.localReady ? settingNode.local?.west.y ?? null : null,
-    center: stage && settingNode?.localReady ? settingNode.local?.center.y ?? null : null,
-    east: stage && settingNode?.localReady ? settingNode.local?.east.y ?? null : null,
-  }
+  const globalTargets = surveyTargetGlobalXY(settingNode)
+  const globalTargetsReady = surveyTargetGlobalReady(settingNode)
   const line = stage ? stage.controlLineMm : !fixedStage && historical ? historical.controlLineMm : null
   const lineReady = line != null && Number.isFinite(line)
   const previewTargetZ = stage && lineReady ? targetElevationM(baseElevation, line) : null
   const shownTargetZ = stage
     ? { west: previewTargetZ, center: previewTargetZ, east: previewTargetZ }
     : !fixedStage && historical ? historical.targetZ : { west: null, center: null, east: null }
-  const shownTargetY = stage ? targetY : !fixedStage && historical ? historical.targetY : { west: null, center: null, east: null }
+  const shownTargetXY = stage && globalTargetsReady ? globalTargets : { west: { x: null, y: null }, center: { x: null, y: null }, east: { x: null, y: null } }
   const stageLabel = stage?.name || (!fixedStage && historical ? historical.stageName : "")
   const segmentLabel = nodeLabels[activeIndex] || activeId
+  const castingApprovalActive = activeCastingApproval(
+    castingApprovalsFor(approved.castingApproval, approved.projectId, packageName, packed.key, activeId),
+  )
+  const castingApprovalDate = castingApprovalActive
+    ? formatCastingApprovalDateDisplay(castingApprovalActive.approvedAt) || "Not Approved"
+    : "Not Approved"
   const pier = formSettingPierName(segmentLabel) || formSettingPierHeading(segmentLabel)
-  const station = packed.layout.localX[activeIndex]
-  const targetX = formSettingX(typeof station === "number" && Number.isFinite(station) ? station : null)
   const NO_STAGE = "No approved survey stage is available for this joint. Please complete F/T Setting Target approval first."
   const saveDraft = (next: SurveyDraft) => {
     if (!activeId || submitted) return
@@ -239,6 +254,17 @@ export function SurveySubmissionPanel({
         east: settingNode?.localReady ? settingNode.local?.east.y ?? null : null,
         west: settingNode?.localReady ? settingNode.local?.west.y ?? null : null,
       },
+      targetGlobalX: {
+        west: globalTargets.west.x,
+        center: globalTargets.center.x,
+        east: globalTargets.east.x,
+      },
+      targetGlobalY: {
+        west: globalTargets.west.y,
+        center: globalTargets.center.y,
+        east: globalTargets.east.y,
+      },
+      role: user?.role ?? null,
     })
     if (!result.ok) {
       setPhase("error")
@@ -255,15 +281,80 @@ export function SurveySubmissionPanel({
     setPhase("done")
     setMessage("")
   }
+  const closeCancelDialog = () => {
+    setCancelDialog(false)
+    setCancelPhase("idle")
+    setCancelError("")
+  }
+
+  const openCancelDialog = () => {
+    setCancelError("")
+    setCancelDialog(true)
+  }
+
+  const confirmCancelSurvey = async () => {
+    if (cancelPhase === "cancelling") return
+    if (!canCancelSurvey) {
+      setCancelError("Your role cannot cancel submitted surveys.")
+      return
+    }
+    if (!activeId) {
+      setCancelError("Select a segment node.")
+      return
+    }
+    if (!submitted) {
+      closeCancelDialog()
+      return
+    }
+    setCancelPhase("cancelling")
+    setCancelError("")
+    setMessage("")
+    try {
+      const result = cancelNodeSurvey({
+        surveys: state.surveys,
+        bcmKey: packed.key,
+        nodeId: activeId,
+        nodeLabel: segmentLabel,
+        projectId: approved.projectId,
+        packageName,
+        role: user?.role ?? null,
+      })
+      if (!result.ok) {
+        setCancelError(result.message)
+        setPhase("error")
+        setMessage(result.message)
+        return
+      }
+      const saved = await onSubmit(result.surveys)
+      if (!saved.ok) {
+        const text = saved.message || "The survey cancellation could not be saved."
+        setCancelError(text)
+        setPhase("error")
+        setMessage(text)
+        return
+      }
+      setEdit(null)
+      setPhase("idle")
+      setMessage(result.message)
+      closeCancelDialog()
+    } catch {
+      const text = "The survey cancellation could not be completed."
+      setCancelError(text)
+      setPhase("error")
+      setMessage(text)
+    } finally {
+      setCancelPhase("idle")
+    }
+  }
   const sheetNodeId = formNodeId && ids.includes(formNodeId) ? formNodeId : requestedId
   const selectedIndex = ids.indexOf(sheetNodeId)
   const selectedLabel = nodeLabels[selectedIndex] || ""
   const selectedStation = packed.layout.localX[selectedIndex]
   const formApproval = activeCastingApproval(castingApprovalsFor(approved.castingApproval, approved.projectId, packageName, packed.key, sheetNodeId))
   const downloadHistory = () => {
-    if (exporting) return
+    if (exporting || !canExport("survey-fabrication-status")) return
     setExporting("history")
-    try {
+    void guardExport("survey-fabrication-status", () => {
       const today = new Date()
       const generatedOn = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`
       const records = erectionRecords(approved.surveys, packed.key)
@@ -281,6 +372,7 @@ export function SurveySubmissionPanel({
         generatedOn,
         sheet,
         statuses: sheet.nodes.map((node) => statusOf(node.id)),
+        referenceIds: ids.filter((id) => isSelfReferencedNode(refs, id)),
         piers: packed.layout.piers,
         direction: packed.layout.direction,
         bcmLength: packed.layout.bcmLength,
@@ -291,18 +383,26 @@ export function SurveySubmissionPanel({
       link.download = erectionHistoryPdfFilename(projectName, packageName)
       link.click()
       window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-    } finally {
-      setExporting(null)
-    }
+    })
+      .catch((error: Error) => {
+        setPhase("error")
+        setMessage(error.message)
+      })
+      .finally(() => {
+        setExporting(null)
+      })
   }
   const downloadFormSheet = async () => {
-    if (!formApproval || exporting) return
+    if (!formApproval || exporting || !canExport("survey-form-setting-sheet")) return
     setExporting("sheet")
     try {
+      await guardExport("survey-form-setting-sheet", async () => {})
+      const localCenterX = settingNode?.local?.center?.x
       const sheet = formSettingSheetPdf({
         approval: formApproval,
         segmentLabel: selectedLabel,
         stationX: typeof selectedStation === "number" && Number.isFinite(selectedStation) ? selectedStation : null,
+        settingOutLocalXCenter: typeof localCenterX === "number" && Number.isFinite(localCenterX) ? localCenterX : null,
         selfReferenced: isSelfReferencedNode(refs, sheetNodeId),
         imageDataUrl: await formTravellerImageDataUrl(),
       })
@@ -317,31 +417,14 @@ export function SurveySubmissionPanel({
       setExporting(null)
     }
   }
+  const surveyLocked = submitted || !canEditSurvey
   return (
-    <div className="survey-page">
+    <div className={`survey-page${surveyLocked ? " read-only" : ""}`}>
       <aside className="survey-side">
         <div className="survey-fields">
-          <label htmlFor="sv-project">Project</label>
-          <input id="sv-project" readOnly value={approved.info.projectName || ""} />
-          <label htmlFor="sv-package">Package</label>
-          <input id="sv-package" readOnly value={approved.info.packageName || ""} />
-          <label htmlFor="sv-group">BCM</label>
-          <select id="sv-group" value={String(groupIndex)} onChange={(event) => {
-            setPhase("idle")
-            setMessage("")
-            setFormNodeId(null)
-            const group = Number(event.target.value) || 0
-            const nextPacked = controlLayoutForGroup(approved, group)
-            const nextStored = normalizeSurveys(state.surveys).byGroup[nextPacked.key]
-            const current = nextStored?.selectedId || ""
-            const selected = nextPacked.ids.includes(current) ? current : nextPacked.ids[0] || ""
-            onState({ ...state, surveys: withSurveyGroup(state.surveys, nextPacked.key, group, selected) })
-          }}>
-            {labels.map((label, index) => (
-              <option key={index} value={String(index)}>{label}</option>
-            ))}
-          </select>
+          <SavedProjectFields idPrefix="sv" selection={selection} />
         </div>
+        {selection.notice ? <p className="note">{selection.notice}</p> : <>
         <h2 className="survey-list-title">Segment Status</h2>
         <div className="survey-node-head">
           <span>Segment</span>
@@ -381,8 +464,9 @@ export function SurveySubmissionPanel({
             )
           })}
         </div>
+        </>}
       </aside>
-      <div className="survey-main">
+      {selection.notice ? null : <div className="survey-main">
         {requestedLocked ? <p className="note survey-warning">{NOT_CAST_MESSAGE}</p> : null}
         {activeId ? (
           <div className="survey-sheets">
@@ -400,7 +484,7 @@ export function SurveySubmissionPanel({
                 </div>
                 <div className="survey-meta two">
                   <label className="span" htmlFor="sv-stage"><span>Target Stage</span><input id="sv-stage" readOnly title={stageLabel} value={stageLabel} /></label>
-                  <div className="span"><span>Stage-specific Control Line</span><strong>{lineReady ? `${fmt(line, 3)} mm` : "—"}</strong></div>
+                  <div className="span"><span>Casting Approval Date</span><strong>{castingApprovalDate}</strong></div>
                 </div>
                 {!stage ? <p className="note survey-warning">{NO_STAGE}</p> : null}
                 {stage && !lineReady ? <p className="note survey-warning">No approved control line is available for this node at {stage.name}.</p> : null}
@@ -422,8 +506,8 @@ export function SurveySubmissionPanel({
                     {POINTS.map((point) => (
                       <tr key={point.cp}>
                         <th title={point.name}>{point.cp}</th>
-                        <td>{fmt(targetX[point.side], 4)}</td>
-                        <td>{fmt(shownTargetY[point.side], 4)}</td>
+                        <td>{fmt(shownTargetXY[point.side].x, 4)}</td>
+                        <td>{fmt(shownTargetXY[point.side].y, 4)}</td>
                         <td>{fmt(shownTargetZ[point.side], 4)}</td>
                       </tr>
                     ))}
@@ -449,18 +533,18 @@ export function SurveySubmissionPanel({
                   <label className="span" htmlFor="sv-survey-stage"><span>Target Stage</span><input id="sv-survey-stage" readOnly title={stageLabel} value={stageLabel} /></label>
                   <label htmlFor="sv-date">
                     <span>Survey Date</span>
-                    <input id="sv-date" type="date" readOnly={submitted} disabled={submitted} value={draft.surveyedOn} onChange={(event) => saveDraft({ ...draft, surveyedOn: event.target.value })} />
+                    <input id="sv-date" type="date" readOnly={surveyLocked} disabled={surveyLocked} value={draft.surveyedOn} onChange={(event) => saveDraft({ ...draft, surveyedOn: event.target.value })} />
                   </label>
                   <label htmlFor="sv-temp">
                     <span>Temperature (°C)</span>
                     <input
                       id="sv-temp"
                       inputMode="decimal"
-                      readOnly={submitted}
-                      disabled={submitted}
+                      readOnly={surveyLocked}
+                      disabled={surveyLocked}
                       value={edit?.key === `${activeId}:temp` ? edit.text : fmt(draft.temperatureC, 1)}
                       onFocus={() => {
-                        if (submitted) return
+                        if (surveyLocked) return
                         setEdit({ key: `${activeId}:temp`, text: draft.temperatureC == null ? "" : String(draft.temperatureC) })
                       }}
                       onBlur={() => setEdit(null)}
@@ -493,11 +577,11 @@ export function SurveySubmissionPanel({
                             <input
                               aria-label={`${point.name} ${field.toUpperCase()}`}
                               inputMode="decimal"
-                              readOnly={submitted}
-                              disabled={submitted}
+                              readOnly={surveyLocked}
+                              disabled={surveyLocked}
                               value={showNumber(point.side, field, draft[point.side][field])}
                               onFocus={() => {
-                                if (submitted) return
+                                if (surveyLocked) return
                                 setPasteAt({ side: point.side, field })
                                 setEdit({ key: `${activeId}:${point.side}:${field}`, text: draft[point.side][field] == null ? "" : String(draft[point.side][field]) })
                               }}
@@ -523,39 +607,100 @@ export function SurveySubmissionPanel({
                       <span>{item.label}</span>
                       <input
                         aria-label={item.label}
-                        readOnly={submitted}
-                        disabled={submitted}
+                        readOnly={surveyLocked}
+                        disabled={surveyLocked}
                         value={draft[item.key]}
                         onChange={(event) => saveDraft({ ...draft, [item.key]: event.target.value })}
                       />
                     </label>
                   ))}
                 </div>
-                <div className="survey-submit-row">
-                  <button type="button" className={submitted ? "survey-submit submitted" : "survey-submit"} disabled={submitted || phase === "submitting" || !stage || !lineReady || previewTargetZ == null || targetY.west == null || targetY.center == null || targetY.east == null} onClick={() => { void submit() }}>
-                    {submitted ? null : <SendIcon />}
-                    {submitted ? "Survey Submitted" : phase === "submitting" ? "Submitting..." : "Submit Survey"}
-                  </button>
-                  {message ? <p className={phase === "error" ? "survey-note error" : "survey-note ok"}>{message}</p> : null}
-                </div>
+                {canSubmitSurvey || canCancelSurvey ? (
+                  <div className="survey-submit-row">
+                    <div className="survey-submit-actions">
+                      {submitted && canCancelSurvey ? (
+                        <button
+                          type="button"
+                          className="survey-cancel"
+                          disabled={cancelPhase === "cancelling" || phase === "submitting"}
+                          onClick={openCancelDialog}
+                        >
+                          Cancel Survey
+                        </button>
+                      ) : null}
+                      {canSubmitSurvey ? (
+                        <button
+                          type="button"
+                          className={submitted ? "survey-submit submitted" : "survey-submit"}
+                          disabled={submitted || phase === "submitting" || cancelPhase === "cancelling" || !stage || !lineReady || previewTargetZ == null || !globalTargetsReady}
+                          onClick={() => { void submit() }}
+                        >
+                          {submitted ? null : <SendIcon />}
+                          {submitted ? "Survey Submitted" : phase === "submitting" ? "Submitting..." : "Submit Survey"}
+                        </button>
+                      ) : submitted ? (
+                        <span className="survey-badge green">Survey Submitted</span>
+                      ) : null}
+                    </div>
+                    {message ? <p className={phase === "error" ? "survey-note error" : "survey-note ok"}>{message}</p> : null}
+                  </div>
+                ) : submitted ? (
+                  <p className="note"><span className="survey-badge green">Survey Submitted</span></p>
+                ) : null}
               </div>
             </section>
           </div>
         ) : requestedLocked ? null : <p className="note">{ids.length ? "Select a segment that is Ready or Cast." : "This BCM has no segment nodes."}</p>}
-        <div className="survey-downloads">
-          <div className="survey-download-row">
-            <button type="button" className="survey-history-download" disabled={exporting !== null} onClick={downloadHistory}>
-              <DownloadIcon />
-              {exporting === "history" ? "Preparing PDF..." : "Download Fabrication Status Summary"}
-            </button>
-            <button type="button" className="survey-history-download" disabled={!formApproval || exporting !== null} onClick={() => { void downloadFormSheet() }}>
-              <DownloadIcon />
-              {exporting === "sheet" ? "Preparing PDF..." : "Download Form Setting Sheet"}
-            </button>
+        {showSurveyExports ? (
+          <div className="survey-downloads">
+            <div className="survey-download-row">
+              <button type="button" className="survey-history-download" disabled={!canExport("survey-fabrication-status") || exporting !== null} onClick={downloadHistory}>
+                <DownloadIcon />
+                {exporting === "history" ? "Preparing PDF..." : "Download Fabrication Status Summary"}
+              </button>
+              <button type="button" className="survey-history-download" disabled={!canExport("survey-form-setting-sheet") || !formApproval || exporting !== null} onClick={() => { void downloadFormSheet() }}>
+                <DownloadIcon />
+                {exporting === "sheet" ? "Preparing PDF..." : "Download Form Setting Sheet"}
+              </button>
+            </div>
+            {sheetNodeId && !formApproval ? <p className="survey-note error">{NO_APPROVED_FORM_SETTING_SHEET}</p> : null}
           </div>
-          {sheetNodeId && !formApproval ? <p className="survey-note error">{NO_APPROVED_FORM_SETTING_SHEET}</p> : null}
-        </div>
+        ) : null}
       </div>
+      }
+      {cancelDialog && typeof document !== "undefined"
+        ? createPortal(
+            <div className="survey-cancel-dialog survey-dialog" role="dialog" aria-modal="true" aria-labelledby="survey-cancel-title">
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  void confirmCancelSurvey()
+                }}
+              >
+                <h2 id="survey-cancel-title">Cancel submitted survey</h2>
+                <p>
+                  This removes the submitted survey for <strong>{segmentLabel || activeId}</strong>. The segment returns to Ready when its
+                  casting approval is still active. You can edit the measurements and submit again.
+                </p>
+                {cancelError ? <p className="survey-note error" role="alert">{cancelError}</p> : null}
+                <div className="survey-dialog-actions">
+                  <button
+                    type="button"
+                    className="survey-dialog-secondary"
+                    disabled={cancelPhase === "cancelling"}
+                    onClick={closeCancelDialog}
+                  >
+                    Keep survey
+                  </button>
+                  <button type="submit" className="survey-cancel" disabled={cancelPhase === "cancelling" || !canCancelSurvey}>
+                    {cancelPhase === "cancelling" ? "Cancelling..." : "Cancel survey"}
+                  </button>
+                </div>
+              </form>
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
   )
 }

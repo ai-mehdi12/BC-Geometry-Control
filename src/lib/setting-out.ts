@@ -1,5 +1,5 @@
 import { reconcileCamber, type ControlLineGroup } from "./control-line"
-import { readReferences, leftNormal, type CastingReferences } from "./geometry/casting-reference"
+import { leftNormal, readReferences, type CastingReferences } from "./geometry/casting-reference"
 import { alignmentTangent } from "./geometry/span"
 
 export const SETTING_OUT_UNSAVED_MESSAGE = "Click Apply before exporting. The elevation adjustment on this BCM has not been approved."
@@ -26,7 +26,10 @@ export type SettingOutNode = {
 export type SettingOutTable = {
   nodes: SettingOutNode[]
   notes: string[]
+  /** True when any node lacks a computable local Y from its own control points. */
   localBlocked: boolean
+  /** True when any node lacks a Method B X (m) value for local mode. */
+  localXBlocked: boolean
 }
 
 type Xy = { x: number; y: number }
@@ -123,30 +126,74 @@ function finitePoint(point: Xy | null | undefined): point is Xy {
   return !!point && Number.isFinite(point.x) && Number.isFinite(point.y)
 }
 
-function projectLocal(point: Xy, origin: Xy, tangent: Xy, normal: Xy, z: number | null): SettingOutTriple {
-  const dx = point.x - origin.x
-  const dy = point.y - origin.y
-  return { x: dx * tangent.x + dy * tangent.y, y: dx * normal.x + dy * normal.y, z }
-}
-
 function side(point: Xy | null | undefined, z: number | null): SettingOutTriple {
   if (!finitePoint(point)) return { x: null, y: null, z }
   return { x: point.x, y: point.y, z }
 }
 
-function referenceFor(ids: string[], references: CastingReferences, index: number) {
+function methodBLocalXAt(values: (number | null)[] | undefined, index: number) {
+  const raw = values?.[index]
+  return raw != null && Number.isFinite(raw) ? raw : null
+}
+
+function lateralOffset(point: Xy, origin: Xy, yAxis: Xy) {
+  const dx = point.x - origin.x
+  const dy = point.y - origin.y
+  return dx * yAxis.x + dy * yAxis.y
+}
+
+function referenceLocalYFrame(
+  geom: unknown,
+  joints: Joint[],
+  ids: string[],
+  index: number,
+  label: string,
+  references: CastingReferences | null | undefined,
+  refLabels: string[],
+): { origin: Xy; yAxis: Xy } | { error: string } {
+  const stored = readReferences(references)
+  const knownFirst = new Set(stored.first.filter((id) => ids.includes(id)))
   const id = ids[index] || ""
-  if (references.first.includes(id)) return { status: "ready" as const, index }
-  const target = references.assign[id]
-  if (!target) return { status: "missing" as const }
-  const refIndex = ids.indexOf(target)
-  if (references.first.includes(target) && refIndex >= 0) return { status: "ready" as const, index: refIndex }
-  return { status: "stale" as const }
+  let refId = ""
+  if (knownFirst.has(id)) {
+    refId = id
+  } else {
+    const target = stored.assign[id]
+    if (!target) {
+      return { error: `Local Y for ${label || "this node"} needs a Reference Node assignment on the Segment tab.` }
+    }
+    if (!knownFirst.has(target)) {
+      return { error: `Local Y for ${label || "this node"} needs a valid First reference on the Segment tab.` }
+    }
+    refId = target
+  }
+  const refIndex = ids.indexOf(refId)
+  if (refIndex < 0) {
+    return { error: `Local Y for ${label || "this node"} needs a valid First reference on the Segment tab.` }
+  }
+  const refJoint = joints[refIndex]
+  const origin = refJoint?.center
+  const refLabel = String(refLabels[refIndex] ?? "").trim() || "the reference node"
+  if (!finitePoint(origin)) {
+    return { error: `Local Y for ${label || "this node"} needs a Center on ${refLabel}.` }
+  }
+  const tangent = alignmentTangent(geom, Number(refJoint.station))
+  const yAxis = leftNormal(tangent)
+  if (!tangent || !yAxis) {
+    return { error: `Local Y for ${label || "this node"} needs the alignment tangent at ${refLabel}.` }
+  }
+  return { origin, yAxis }
+}
+
+function localTripleFromStationX(stationX: number, z: number | null): { center: SettingOutTriple; east: SettingOutTriple; west: SettingOutTriple } {
+  const triple = { x: stationX, y: null as number | null, z }
+  return { center: { ...triple }, east: { ...triple }, west: { ...triple } }
 }
 
 /**
  * Global X/Y are the approved Segment control points.
- * Local X/Y are the same points projected on the assigned First node's tangent and left normal.
+ * Local X uses the approved Method B X (m) row from Construction Stage Deflection for each node (center, east, and west share it).
+ * Local Y uses the approved Segment reference per node: origin at that reference node's Center, +Y along the left normal of the alignment tangent at that reference (toward East).
  * Z is the theoretical elevation plus the BCM adjustment plus the approved node camber, in both modes.
  * Omitting approvedCambers means this BCM has no approved camber, so the added camber is zero.
  */
@@ -158,12 +205,14 @@ export function buildSettingOutTable(input: {
   geom: unknown
   adjustmentMm: number
   approvedCambers?: (number | null)[] | null
+  /** Method B local X (m) per joint index — Construction Stage Deflection row 2. */
+  methodLocalX?: (number | null)[]
 }): SettingOutTable {
-  const references = readReferences(input.references)
   const notes: string[] = []
   const configured = input.approvedCambers != null
+  const labels = input.labels.map((item) => String(item ?? "").trim())
   const nodes: SettingOutNode[] = input.joints.map((joint, index) => {
-    const label = String(input.labels[index] ?? "").trim()
+    const label = labels[index] ?? ""
     const id = input.ids[index] || ""
     const rawCamber = configured ? input.approvedCambers?.[index] : 0
     const camberMm = rawCamber == null || !Number.isFinite(rawCamber) ? null : rawCamber
@@ -174,34 +223,37 @@ export function buildSettingOutTable(input: {
     const adjusted = adjustedElevation(joint.z, input.adjustmentMm)
     const z = camberMm != null && adjusted != null ? adjusted + camberMm / 1000 : null
     const global = { center: side(joint.center, z), east: side(joint.east, z), west: side(joint.west, z) }
-    const link = referenceFor(input.ids, references, index)
-    if (link.status === "missing") {
-      const note = `Local coordinates cannot be calculated for ${label}. It has no Reference Node.`
-      if (!notes.includes(note)) notes.push(note)
-      return { id, label, localReady: false, note, global, local: null }
+    const stationX = methodBLocalXAt(input.methodLocalX, index)
+    const frame = referenceLocalYFrame(input.geom, input.joints, input.ids, index, label, input.references, labels)
+    const frameReady = "origin" in frame
+    if (!frameReady) {
+      if (!notes.includes(frame.error)) notes.push(frame.error)
+      const local = stationX != null ? localTripleFromStationX(stationX, z) : null
+      return { id, label, localReady: false, note: frame.error, global, local }
     }
-    if (link.status === "stale") {
-      const note = `Reassign the reference for ${label}. Its previous reference is no longer a First node.`
-      if (!notes.includes(note)) notes.push(note)
-      return { id, label, localReady: false, note, global, local: null }
+    const localYAt = (point: Xy | null | undefined) => {
+      if (!finitePoint(point)) return null
+      return lateralOffset(point, frame.origin, frame.yAxis)
     }
-    const originJoint = input.joints[link.index]
-    const origin = originJoint?.center
-    const tangent = alignmentTangent(input.geom, Number(originJoint?.station))
-    const normal = leftNormal(tangent)
-    if (!finitePoint(origin) || !tangent || !normal) {
-      const note = `Local coordinates cannot be calculated for ${label}. Its reference tangent is not available.`
-      if (!notes.includes(note)) notes.push(note)
-      return { id, label, localReady: false, note, global, local: null }
-    }
+    const centerY = localYAt(joint.center)
+    const eastY = localYAt(joint.east)
+    const westY = localYAt(joint.west)
     const local = {
-      center: finitePoint(joint.center) ? projectLocal(joint.center, origin, tangent, normal, z) : side(joint.center, z),
-      east: finitePoint(joint.east) ? projectLocal(joint.east, origin, tangent, normal, z) : side(joint.east, z),
-      west: finitePoint(joint.west) ? projectLocal(joint.west, origin, tangent, normal, z) : side(joint.west, z),
+      center: { x: stationX, y: centerY, z },
+      east: { x: stationX, y: eastY, z },
+      west: { x: stationX, y: westY, z },
     }
-    return { id, label, localReady: true, note: "", global, local }
+    const localReady = centerY != null && eastY != null && westY != null
+    const note = localReady ? "" : `Local Y for ${label || "this node"} needs complete Center, East, and West control points.`
+    if (!localReady && !notes.includes(note)) notes.push(note)
+    return { id, label, localReady, note, global, local }
   })
-  return { nodes, notes, localBlocked: nodes.some((node) => !node.localReady) }
+  return {
+    nodes,
+    notes,
+    localBlocked: nodes.some((node) => !node.localReady),
+    localXBlocked: nodes.some((node) => node.local?.center.x == null),
+  }
 }
 
 export function settingOutHasGeometry(table: SettingOutTable) {
@@ -211,8 +263,11 @@ export function settingOutHasGeometry(table: SettingOutTable) {
 export function settingOutExportBlock(unsaved: boolean, mode: "global" | "local", table: SettingOutTable) {
   if (unsaved) return SETTING_OUT_UNSAVED_MESSAGE
   if (!settingOutHasGeometry(table)) return SETTING_OUT_EMPTY_MESSAGE
+  if (mode === "local" && table.localXBlocked) {
+    return "Local coordinates are not exported until every node has a Method B X (m) value from Construction Stage Deflection."
+  }
   if (mode === "local" && table.localBlocked) {
-    return `Local coordinates are not exported until every node has an approved First reference. ${table.notes.join(" ")}`.trim()
+    return "Local coordinates are not exported until every node has a valid Segment reference and computable Local Y."
   }
   return ""
 }

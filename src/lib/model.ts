@@ -326,7 +326,7 @@ export function loadStored() {
 
 export async function loadSharedSnapshot() {
   try {
-    const response = await fetch("/api/project", { cache: "no-store" })
+    const response = await fetch("/api/project", { cache: "no-store", credentials: "include" })
     if (!response.ok) return null
     const body = await response.json()
     const state = applySaved(body.record, freshState())
@@ -341,22 +341,35 @@ export async function publishApproved(state: AppState) {
   try {
     const response = await fetch("/api/project", {
       method: "POST",
+      credentials: "include",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(approvedPayload(state)),
       cache: "no-store",
     })
     const body = await response.json().catch(() => ({}))
-    if (response.status === 409) return { ok: false as const, message: String(body.message || "That project name is already saved.") }
-    if (!response.ok || typeof body.savedAt !== "string") return { ok: false as const, message: "The save did not reach the shared project file." }
+    const serverMessage = typeof body.message === "string" && body.message.trim() ? body.message.trim() : ""
+    if (!response.ok) {
+      return {
+        ok: false as const,
+        message:
+          serverMessage ||
+          (response.status === 409
+            ? "That project name is already saved."
+            : "The project could not be saved to the server."),
+      }
+    }
+    if (typeof body.savedAt !== "string") {
+      return { ok: false as const, message: serverMessage || "The server did not confirm the save timestamp." }
+    }
     return { ok: true as const, savedAt: body.savedAt as string }
   } catch {
-    return { ok: false as const, message: "The save did not reach the shared project file." }
+    return { ok: false as const, message: "The project could not be saved to the server." }
   }
 }
 
 export async function listSharedProjects(): Promise<Array<{ id: string; name: string; packageName: string; createdAt: string; updatedAt: string }>> {
   try {
-    const response = await fetch("/api/project?list=1", { cache: "no-store" })
+    const response = await fetch("/api/project?list=1", { cache: "no-store", credentials: "include" })
     if (!response.ok) return []
     const body = await response.json()
     return Array.isArray(body.projects) ? body.projects : []
@@ -367,7 +380,7 @@ export async function listSharedProjects(): Promise<Array<{ id: string; name: st
 
 export async function openSharedProject(id: string) {
   try {
-    const response = await fetch(`/api/project?id=${encodeURIComponent(id)}`, { cache: "no-store" })
+    const response = await fetch(`/api/project?id=${encodeURIComponent(id)}`, { cache: "no-store", credentials: "include" })
     if (!response.ok) return null
     const body = await response.json()
     const state = applySaved(body.record, freshState())
@@ -382,6 +395,7 @@ export async function createSharedProject(name: string, packageName: string) {
   try {
     const response = await fetch("/api/project", {
       method: "POST",
+      credentials: "include",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "create", name, packageName }),
       cache: "no-store",

@@ -33,7 +33,7 @@ export function createProjectId(now = Date.now(), salt = Math.random().toString(
 
 export function readSharedStore(file = sharedProjectPath): SharedStore {
   try {
-    const parsed = JSON.parse(fs.readFileSync(file, "utf8"))
+    const parsed = JSON.parse(fs.readFileSync(/* turbopackIgnore: true */ file, "utf8"))
     return {
       active: typeof parsed.active === "string" ? parsed.active : "",
       activeId: typeof parsed.activeId === "string" ? parsed.activeId : "",
@@ -127,7 +127,7 @@ export function engineeringSnapshot(record: unknown) {
 export function ensureProjectRegistry(file = sharedProjectPath, now = new Date().toISOString()) {
   let raw: unknown = null
   try {
-    raw = JSON.parse(fs.readFileSync(file, "utf8"))
+    raw = JSON.parse(fs.readFileSync(/* turbopackIgnore: true */ file, "utf8"))
   } catch {
     return { store: readSharedStore(file), backup: "" }
   }
@@ -263,8 +263,8 @@ function writeStore(store: SharedStore, file: string) {
   }
   if (store.legacyByName) body.legacyByName = store.legacyByName
   const temporary = `${file}.${process.pid}.tmp`
-  fs.writeFileSync(temporary, JSON.stringify(body))
-  fs.renameSync(temporary, file)
+  fs.writeFileSync(/* turbopackIgnore: true */ temporary, JSON.stringify(body))
+  fs.renameSync(/* turbopackIgnore: true */ temporary, file)
 }
 
 function readStoreFromObject(parsed: SharedStore): SharedStore {

@@ -2,11 +2,10 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import ExcelJS from "exceljs"
 import { applyControlLineState } from "../src/lib/control-line"
-import { applyCastingReferences } from "../src/lib/geometry/casting-reference"
+import { applyCastingReferences, leftNormal } from "../src/lib/geometry/casting-reference"
+import { alignmentTangent } from "../src/lib/geometry/span"
 import { buildAlignment } from "../src/lib/geometry/horizontal"
 import { layoutMethodB, nodeStorageId } from "../src/lib/geometry/method-b"
-import { alignmentTangent } from "../src/lib/geometry/span"
-import { leftNormal } from "../src/lib/geometry/casting-reference"
 import { CASTING_TAB_LABELS, MAIN_MENU_LABELS, PREPARATION_TAB_LABELS } from "../src/lib/navigation"
 import { applySaved, applySettingOut, freshState } from "../src/lib/model"
 import { settingOutPdf, settingOutWorkbook } from "../src/lib/setting-out-report"
@@ -53,9 +52,16 @@ function straightFrame() {
   })
   const key = "P1::P4"
   const ids = laid.joints.map((_, index) => nodeStorageId(key, index, laid.joints.length))
-  const references = { first: [ids[1]], assign: { [ids[0]]: ids[1] } }
+  const references = {
+    first: [ids[0], ids[1], ids[2], ids[3]],
+    assign: { [ids[0]]: ids[0], [ids[3]]: ids[3] },
+  }
   const oriented = applyCastingReferences({ layout: laid, geom, references, ids, eastOffset: 2.5, westOffset: 2.5 })
   return { geom, laid: oriented, ids, references, key }
+}
+
+function withMethodLocalX<T extends object>(input: T, laid: { localX: (number | null)[] }): T & { methodLocalX: (number | null)[] } {
+  return { ...input, methodLocalX: laid.localX }
 }
 
 test("Casting Control gains Setting Out Coordinates and Preparation tabs stay in place", () => {
@@ -66,14 +72,19 @@ test("Casting Control gains Setting Out Coordinates and Preparation tabs stay in
 
 test("global coordinates match the segment control points and labels replace row numbers", () => {
   const { geom, laid, ids, references } = straightFrame()
-  const table = buildSettingOutTable({
-    labels: laid.nodes.map((node) => node.label),
-    joints: laid.joints,
-    ids,
-    references,
-    geom,
-    adjustmentMm: 0,
-  })
+  const table = buildSettingOutTable(
+    withMethodLocalX(
+      {
+        labels: laid.nodes.map((node) => node.label),
+        joints: laid.joints,
+        ids,
+        references,
+        geom,
+        adjustmentMm: 0,
+      },
+      laid,
+    ),
+  )
   assert.deepEqual(table.nodes.map((node) => node.label), ["P1_End", "P2", "P3", "P4_End"])
   table.nodes.forEach((node, index) => {
     const joint = laid.joints[index]
@@ -85,28 +96,85 @@ test("global coordinates match the segment control points and labels replace row
   })
 })
 
-test("local coordinates use the assigned reference and keep signs on both sides", () => {
+function referenceLocalYProjection(
+  geom: unknown,
+  joints: ReturnType<typeof layoutMethodB>["joints"],
+  refIndex: number,
+  point: { x: number; y: number },
+) {
+  const origin = joints[refIndex].center!
+  const normal = leftNormal(alignmentTangent(geom, joints[refIndex].station))!
+  return (point.x - origin.x) * normal.x + (point.y - origin.y) * normal.y
+}
+
+function curveFourNodeFrame() {
+  const geom = buildAlignment([ip(0, 0), ip(200, 0, 100), ip(200, 200)])
+  const arc = (100 * Math.PI) / 2
+  const profile = buildProfile([
+    { station: 0, level: 30, lvc: 0 },
+    { station: 400, level: 32, lvc: 0 },
+  ])
+  const laid = layoutMethodB({
+    piers: [
+      { name: "P1", station: 100 },
+      { name: "P2", station: 100 + arc / 2 },
+      { name: "P3", station: 100 + arc },
+      { name: "P4", station: 100 + arc + 20 },
+    ],
+    gap: 0,
+    segments: [
+      { label: "P1_End", length: arc / 2 },
+      { label: "P2", length: arc / 2 },
+      { label: "P3", length: 20 },
+    ],
+    offset: 2.5,
+    geom,
+    profile,
+    finalLabel: "P4_End",
+  })
+  const ids = laid.joints.map((_, index) => nodeStorageId("P1::P4", index, laid.joints.length))
+  return { geom, laid, ids, arc }
+}
+
+test("local Y uses the Segment reference with East positive and West negative", () => {
   const { geom, laid, ids } = straightFrame()
   const references = { first: [ids[1]], assign: { [ids[0]]: ids[1], [ids[2]]: ids[1], [ids[3]]: ids[1] } }
   const oriented = applyCastingReferences({ layout: laid, geom, references, ids, eastOffset: 2.5, westOffset: 2.5 })
-  const table = buildSettingOutTable({ labels: oriented.nodes.map((node) => node.label), joints: oriented.joints, ids, references, geom, adjustmentMm: 0 })
-  const origin = table.nodes[1]
-  assert.equal(origin.localReady, true)
-  assert.ok(Math.abs((origin.local?.center.x || 0)) < 1e-9)
-  assert.ok(Math.abs((origin.local?.center.y || 0)) < 1e-9)
-  assert.ok((table.nodes[0].local?.center.x || 0) < -50)
-  assert.ok((table.nodes[2].local?.center.x || 0) > 50)
-  assert.ok((table.nodes[3].local?.center.x || 0) > 100)
-  const tangent = alignmentTangent(geom, oriented.joints[1].station)
-  const normal = leftNormal(tangent)
-  assert.ok(tangent && normal)
-  assert.ok(Math.abs(tangent.x * normal.x + tangent.y * normal.y) < 1e-9)
-  const east = table.nodes[1].local?.east
-  assert.ok(east && Math.abs((east.y || 0) - 2.5) < 1e-6)
-  assert.ok(Math.abs(east.x || 0) < 1e-6)
+  const table = buildSettingOutTable(
+    withMethodLocalX(
+      { labels: oriented.nodes.map((node) => node.label), joints: oriented.joints, ids, references, geom, adjustmentMm: 0 },
+      oriented,
+    ),
+  )
+  oriented.localX.forEach((value, index) => {
+    assert.equal(table.nodes[index].localReady, true)
+    assert.equal(table.nodes[index].local?.center.x, value)
+    assert.equal(table.nodes[index].local?.east.x, value)
+    assert.equal(table.nodes[index].local?.west.x, value)
+    assert.ok(Math.abs(table.nodes[index].local?.center.y ?? 999) < 1e-9)
+    assert.ok(Math.abs((table.nodes[index].local?.east.y ?? 0) - 2.5) < 1e-6)
+    assert.ok(Math.abs((table.nodes[index].local?.west.y ?? 0) + 2.5) < 1e-6)
+  })
 })
 
-test("a curved alignment projects local X on the reference tangent", () => {
+test("local Y follows asymmetric East and West offsets on each node", () => {
+  const { geom, laid, ids } = straightFrame()
+  const references = { first: ids, assign: {} }
+  const oriented = applyCastingReferences({ layout: laid, geom, references, ids, eastOffset: 3, westOffset: 1.75 })
+  const table = buildSettingOutTable(
+    withMethodLocalX(
+      { labels: oriented.nodes.map((node) => node.label), joints: oriented.joints, ids, references, geom, adjustmentMm: 0 },
+      oriented,
+    ),
+  )
+  assert.equal(table.nodes[1].localReady, true)
+  const joint = oriented.joints[1]
+  assert.ok(joint.center && joint.east && joint.west)
+  assert.ok(Math.abs((table.nodes[1].local?.east.y ?? 0) - referenceLocalYProjection(geom, oriented.joints, 1, joint.east)) < 1e-6)
+  assert.ok(Math.abs((table.nodes[1].local?.west.y ?? 0) - referenceLocalYProjection(geom, oriented.joints, 1, joint.west)) < 1e-6)
+})
+
+test("local Y on a curved alignment keeps first Center at zero and later Centers off the axis", () => {
   const geom = buildAlignment([ip(0, 0), ip(200, 0, 100), ip(200, 200)])
   const arc = (100 * Math.PI) / 2
   const profile = buildProfile([{ station: 0, level: 20, lvc: 0 }, { station: 400, level: 22, lvc: 0 }])
@@ -122,11 +190,139 @@ test("a curved alignment projects local X on the reference tangent", () => {
   const ids = laid.joints.map((_, index) => nodeStorageId("P1::P2", index, laid.joints.length))
   const references = { first: [ids[0]], assign: { [ids[1]]: ids[0] } }
   const oriented = applyCastingReferences({ layout: laid, geom, references, ids, eastOffset: 2.5, westOffset: 2.5 })
-  const table = buildSettingOutTable({ labels: oriented.nodes.map((node) => node.label), joints: oriented.joints, ids, references, geom, adjustmentMm: 0 })
-  const stationDelta = oriented.joints[1].station - oriented.joints[0].station
-  const localX = table.nodes[1].local?.center.x || 0
-  assert.ok(Math.abs(localX) > 1)
-  assert.ok(Math.abs(localX - stationDelta) > 1)
+  const table = buildSettingOutTable(
+    withMethodLocalX(
+      { labels: oriented.nodes.map((node) => node.label), joints: oriented.joints, ids, references, geom, adjustmentMm: 0 },
+      laid,
+    ),
+  )
+  assert.equal(table.nodes[0].localReady, true)
+  assert.equal(table.nodes[1].localReady, true)
+  assert.ok(Math.abs(table.nodes[0].local?.center.y ?? 999) < 1e-6)
+  const joint = oriented.joints[1]
+  const expectedCenter = referenceLocalYProjection(geom, oriented.joints, 0, joint.center!)
+  assert.ok(Math.abs(expectedCenter) > 0.05)
+  assert.ok(Math.abs((table.nodes[1].local?.center.y ?? 0) - expectedCenter) < 1e-6)
+  assert.ok(Math.abs((table.nodes[1].local?.east.y ?? 0) - referenceLocalYProjection(geom, oriented.joints, 0, joint.east!)) < 1e-6)
+  assert.ok(Math.abs((table.nodes[1].local?.west.y ?? 0) - referenceLocalYProjection(geom, oriented.joints, 0, joint.west!)) < 1e-6)
+  assert.ok((table.nodes[1].local?.east.y ?? 0) - (table.nodes[1].local?.center.y ?? 0) > 1e-6)
+})
+
+test("local Y keeps each First reference at zero Y on a curved four-node BCM", () => {
+  const { geom, laid, ids } = curveFourNodeFrame()
+  const references = { first: [ids[0], ids[1], ids[2], ids[3]], assign: {} }
+  const oriented = applyCastingReferences({ layout: laid, geom, references, ids, eastOffset: 2.5, westOffset: 2.5 })
+  const table = buildSettingOutTable(
+    withMethodLocalX(
+      { labels: oriented.nodes.map((node) => node.label), joints: oriented.joints, ids, references, geom, adjustmentMm: 0 },
+      laid,
+    ),
+  )
+  for (const index of [0, 1, 2, 3]) {
+    assert.equal(table.nodes[index].localReady, true)
+    assert.ok(Math.abs(table.nodes[index].local?.center.y ?? 999) < 1e-6, `First node ${index} center Y`)
+    const joint = oriented.joints[index]
+    assert.ok(Math.abs((table.nodes[index].local?.east.y ?? 0) - referenceLocalYProjection(geom, oriented.joints, index, joint.east!)) < 1e-6)
+    assert.ok(Math.abs((table.nodes[index].local?.west.y ?? 0) - referenceLocalYProjection(geom, oriented.joints, index, joint.west!)) < 1e-6)
+  }
+})
+
+test("local Y respects dependent assignments to P2 and P3 on a curved BCM", () => {
+  const { geom, laid, ids } = curveFourNodeFrame()
+  const toP2 = applyCastingReferences({
+    layout: laid,
+    geom,
+    references: { first: [ids[1], ids[2]], assign: { [ids[0]]: ids[1], [ids[3]]: ids[1] } },
+    ids,
+    eastOffset: 2.5,
+    westOffset: 2.5,
+  })
+  const tableP2 = buildSettingOutTable(
+    withMethodLocalX(
+      {
+        labels: toP2.nodes.map((node) => node.label),
+        joints: toP2.joints,
+        ids,
+        references: { first: [ids[1], ids[2]], assign: { [ids[0]]: ids[1], [ids[3]]: ids[1] } },
+        geom,
+        adjustmentMm: 0,
+      },
+      laid,
+    ),
+  )
+  assert.ok(Math.abs(tableP2.nodes[1].local?.center.y ?? 999) < 1e-6)
+  const p1Center = referenceLocalYProjection(geom, toP2.joints, 1, toP2.joints[0].center!)
+  assert.ok(Math.abs(p1Center) > 0.02)
+  assert.ok(Math.abs((tableP2.nodes[0].local?.center.y ?? 0) - p1Center) < 1e-6)
+
+  const toP3 = applyCastingReferences({
+    layout: laid,
+    geom,
+    references: { first: [ids[1], ids[2]], assign: { [ids[0]]: ids[2] } },
+    ids,
+    eastOffset: 2.5,
+    westOffset: 2.5,
+  })
+  const tableP3 = buildSettingOutTable(
+    withMethodLocalX(
+      {
+        labels: toP3.nodes.map((node) => node.label),
+        joints: toP3.joints,
+        ids,
+        references: { first: [ids[1], ids[2]], assign: { [ids[0]]: ids[2] } },
+        geom,
+        adjustmentMm: 0,
+      },
+      laid,
+    ),
+  )
+  const p1ViaP3 = referenceLocalYProjection(geom, toP3.joints, 2, toP3.joints[0].center!)
+  assert.ok(Math.abs((tableP3.nodes[0].local?.center.y ?? 0) - p1ViaP3) < 1e-6)
+  assert.ok(Math.abs(p1Center - p1ViaP3) > 0.05)
+  assert.ok(Math.abs(tableP3.nodes[2].local?.center.y ?? 999) < 1e-6)
+})
+
+test("local Y stays blank when a Segment reference assignment is missing", () => {
+  const { geom, laid, ids, references } = straightFrame()
+  const partial = { first: [ids[1]], assign: {} }
+  const table = buildSettingOutTable(
+    withMethodLocalX(
+      { labels: laid.nodes.map((node) => node.label), joints: laid.joints, ids, references: partial, geom, adjustmentMm: 0 },
+      laid,
+    ),
+  )
+  assert.equal(table.nodes[1].localReady, true)
+  assert.equal(table.nodes[0].localReady, false)
+  assert.equal(table.nodes[2].localReady, false)
+  assert.match(table.notes.join(" "), /Reference Node assignment/)
+  assert.match(settingOutExportBlock(false, "local", table), /Segment reference/)
+})
+
+test("local X uses Method B X (m) on a curved alignment, not tangent station offset", () => {
+  const geom = buildAlignment([ip(0, 0), ip(200, 0, 100), ip(200, 200)])
+  const arc = (100 * Math.PI) / 2
+  const profile = buildProfile([{ station: 0, level: 20, lvc: 0 }, { station: 400, level: 22, lvc: 0 }])
+  const laid = layoutMethodB({
+    piers: [{ name: "P1", station: 100 }, { name: "P2", station: 100 + arc }],
+    gap: 0,
+    segments: [{ label: "P1_End", length: arc }],
+    offset: 2.5,
+    geom,
+    profile,
+    finalLabel: "P2",
+  })
+  const ids = laid.joints.map((_, index) => nodeStorageId("P1::P2", index, laid.joints.length))
+  const references = { first: [ids[0]], assign: { [ids[1]]: ids[0] } }
+  const oriented = applyCastingReferences({ layout: laid, geom, references, ids, eastOffset: 2.5, westOffset: 2.5 })
+  const table = buildSettingOutTable(
+    withMethodLocalX(
+      { labels: oriented.nodes.map((node) => node.label), joints: oriented.joints, ids, references, geom, adjustmentMm: 0 },
+      laid,
+    ),
+  )
+  assert.equal(table.nodes[1].local?.center.x, laid.localX[1])
+  assert.equal(table.nodes[1].local?.east.x, laid.localX[1])
+  assert.notEqual(table.nodes[1].local?.center.x, oriented.joints[1].station - oriented.joints[0].station)
   assert.equal(table.nodes[1].local?.center.z, table.nodes[1].global.center.z)
 })
 
@@ -136,8 +332,18 @@ test("elevation adjustment changes only Z and is stored per BCM", () => {
   assert.ok(Math.abs(adjustedElevation(31.459, -10)! - 31.449) < 1e-12)
   assert.ok(Math.abs(adjustedElevation(31.459, 2.5)! - 31.4615) < 1e-12)
   const { geom, laid, ids, references } = straightFrame()
-  const base = buildSettingOutTable({ labels: laid.nodes.map((node) => node.label), joints: laid.joints, ids, references, geom, adjustmentMm: 0 })
-  const raised = buildSettingOutTable({ labels: laid.nodes.map((node) => node.label), joints: laid.joints, ids, references, geom, adjustmentMm: 10 })
+  const base = buildSettingOutTable(
+    withMethodLocalX(
+      { labels: laid.nodes.map((node) => node.label), joints: laid.joints, ids, references, geom, adjustmentMm: 0 },
+      laid,
+    ),
+  )
+  const raised = buildSettingOutTable(
+    withMethodLocalX(
+      { labels: laid.nodes.map((node) => node.label), joints: laid.joints, ids, references, geom, adjustmentMm: 10 },
+      laid,
+    ),
+  )
   assert.equal(raised.nodes[0].global.center.x, base.nodes[0].global.center.x)
   assert.equal(raised.nodes[0].global.center.y, base.nodes[0].global.center.y)
   assert.ok(Math.abs((raised.nodes[0].global.center.z || 0) - (base.nodes[0].global.center.z || 0) - 0.01) < 1e-12)
@@ -173,37 +379,39 @@ test("Apply and refresh keep the BCM adjustment and leave the other engineering 
   assert.equal(settingOutChanged(loaded?.settingOut, applied.state.settingOut), false)
 })
 
-test("a missing or stale reference is identified and local export is blocked", () => {
-  const { geom, laid, ids } = straightFrame()
-  const missing = buildSettingOutTable({
-    labels: laid.nodes.map((node) => node.label),
-    joints: laid.joints,
-    ids,
-    references: { first: [ids[1]], assign: {} },
-    geom,
-    adjustmentMm: 0,
-  })
-  assert.equal(missing.nodes[1].localReady, true)
-  assert.equal(missing.nodes[0].local, null)
-  assert.equal(missing.nodes[0].global.center.x, laid.joints[0].center.x)
-  assert.match(missing.notes.join(" "), /P1_End/)
-  assert.match(settingOutExportBlock(false, "local", missing), /not exported/)
-  assert.equal(settingOutExportBlock(false, "global", missing), "")
-  const stale = buildSettingOutTable({
-    labels: laid.nodes.map((node) => node.label),
-    joints: laid.joints,
-    ids,
-    references: { first: [], assign: { [ids[0]]: ids[1] } },
-    geom,
-    adjustmentMm: 0,
-  })
-  assert.match(stale.notes.join(" "), /Reassign the reference for P1_End/)
-  assert.match(settingOutExportBlock(true, "global", missing), /Click Apply/)
+test("missing or degenerate control points block local Y and exports", () => {
+  const { geom, laid, ids, references } = straightFrame()
+  const complete = buildSettingOutTable(
+    withMethodLocalX(
+      { labels: laid.nodes.map((node) => node.label), joints: laid.joints, ids, references, geom, adjustmentMm: 0 },
+      laid,
+    ),
+  )
+  assert.equal(complete.nodes[0].localReady, true)
+  assert.equal(settingOutExportBlock(false, "local", complete), "")
+
+  const joints = laid.joints.map((joint, index) => (index === 0 ? { ...joint, center: null } : joint))
+  const degenerate = buildSettingOutTable(
+    withMethodLocalX(
+      { labels: laid.nodes.map((node) => node.label), joints, ids, references, geom, adjustmentMm: 0 },
+      laid,
+    ),
+  )
+  assert.equal(degenerate.nodes[0].localReady, false)
+  assert.match(degenerate.notes.join(" "), /Center/)
+  assert.match(settingOutExportBlock(false, "local", degenerate), /Segment reference/)
+  assert.equal(settingOutExportBlock(false, "global", degenerate), "")
+  assert.match(settingOutExportBlock(true, "global", complete), /Click Apply/)
 })
 
 test("PDF and Excel reports carry the selected mode and numeric coordinates", async () => {
   const { geom, laid, ids, references } = straightFrame()
-  const table = buildSettingOutTable({ labels: laid.nodes.map((node) => node.label), joints: laid.joints, ids, references, geom, adjustmentMm: 10 })
+  const table = buildSettingOutTable(
+    withMethodLocalX(
+      { labels: laid.nodes.map((node) => node.label), joints: laid.joints, ids, references, geom, adjustmentMm: 10 },
+      laid,
+    ),
+  )
   const report = settingOutReport({
     projectName: "VIA06",
     packageName: "P684_P687",
@@ -262,7 +470,7 @@ test("approved camber is added to setting-out Z and leaves X, Y, and pier elevat
   const joints = laid.joints.map((joint, index) => (index === 0 ? { ...joint, z: 24.1782 } : joint))
   const labels = laid.nodes.map((node) => node.label)
   const pierZ = laid.piers.map((pier) => pier.z)
-  const input = { labels, joints, ids, references, geom, adjustmentMm: 50 }
+  const input = withMethodLocalX({ labels, joints, ids, references, geom, adjustmentMm: 50 }, laid)
   const base = buildSettingOutTable(input)
   const cambers = [4, -3, 0, 0.001]
   const table = buildSettingOutTable({ ...input, approvedCambers: cambers })
@@ -337,7 +545,7 @@ test("missing approved camber stays blank and zero camber stays exactly zero", (
   const { geom, laid, ids } = straightFrame()
   const references = { first: [ids[0]], assign: { [ids[1]]: ids[0], [ids[2]]: ids[0], [ids[3]]: ids[0] } }
   const labels = laid.nodes.map((node) => node.label)
-  const input = { labels, joints: laid.joints, ids, references, geom, adjustmentMm: 50 }
+  const input = withMethodLocalX({ labels, joints: laid.joints, ids, references, geom, adjustmentMm: 50 }, laid)
   assert.equal(approvedCamberByNode(undefined, ids), null)
   assert.equal(approvedCamberByNode({ nodes: [] }, ids), null)
   const none = buildSettingOutTable(input)
@@ -382,9 +590,12 @@ test("setting-out camber follows the approved record for each BCM and project", 
   const draft = { nodes: row(8) }
   assert.equal(approvedCamberByNode(approved, ids)?.[0], 4)
   assert.equal(approvedCamberByNode(draft, ids)?.[0], 8)
-  const usingApproved = buildSettingOutTable({
-    labels, joints, ids, references, geom, adjustmentMm: 50, approvedCambers: approvedCamberByNode(approved, ids),
-  })
+  const usingApproved = buildSettingOutTable(
+    withMethodLocalX(
+      { labels, joints, ids, references, geom, adjustmentMm: 50, approvedCambers: approvedCamberByNode(approved, ids) },
+      laid,
+    ),
+  )
   assert.equal(usingApproved.nodes[0].global.center.z?.toFixed(4), "24.2322")
   const applied = applyControlLineState(
     { group: 0, byGroup: { "P684::P687": { nodes: row(8) }, "P685::P688": { nodes: row(-6) } } },
@@ -396,8 +607,12 @@ test("setting-out camber follows the approved record for each BCM and project", 
   const savedP685 = approvedCamberByNode(applied.controlLine.byGroup["P685::P688"], ids)
   assert.equal(savedP684?.[0], 8)
   assert.equal(savedP685?.[0], -6)
-  const p684 = buildSettingOutTable({ labels, joints, ids, references, geom, adjustmentMm: 50, approvedCambers: savedP684 })
-  const p685 = buildSettingOutTable({ labels, joints, ids, references, geom, adjustmentMm: 50, approvedCambers: savedP685 })
+  const p684 = buildSettingOutTable(
+    withMethodLocalX({ labels, joints, ids, references, geom, adjustmentMm: 50, approvedCambers: savedP684 }, laid),
+  )
+  const p685 = buildSettingOutTable(
+    withMethodLocalX({ labels, joints, ids, references, geom, adjustmentMm: 50, approvedCambers: savedP685 }, laid),
+  )
   assert.equal(p684.nodes[0].global.center.z?.toFixed(4), (24.1782 + 50 / 1000 + 8 / 1000).toFixed(4))
   assert.ok(Math.abs((p685.nodes[0].global.center.z || 0) - (24.1782 + 50 / 1000 - 6 / 1000)) < 1e-12)
   assert.notEqual(p684.nodes[0].global.center.z, p685.nodes[0].global.center.z)
@@ -411,12 +626,117 @@ test("setting-out camber follows the approved record for each BCM and project", 
   const loadedSouth = applySaved(JSON.parse(JSON.stringify(south)), freshState())
   assert.equal(approvedCamberByNode(loadedNorth?.controlLine.byGroup["P684::P687"], ids)?.[0], 4)
   assert.equal(approvedCamberByNode(loadedSouth?.controlLine.byGroup["P684::P687"], ids)?.[0], 9)
-  const northTable = buildSettingOutTable({
-    labels, joints, ids, references, geom, adjustmentMm: 0, approvedCambers: approvedCamberByNode(loadedNorth?.controlLine.byGroup["P684::P687"], ids),
-  })
-  const southTable = buildSettingOutTable({
-    labels, joints, ids, references, geom, adjustmentMm: 0, approvedCambers: approvedCamberByNode(loadedSouth?.controlLine.byGroup["P684::P687"], ids),
-  })
+  const northTable = buildSettingOutTable(
+    withMethodLocalX(
+      { labels, joints, ids, references, geom, adjustmentMm: 0, approvedCambers: approvedCamberByNode(loadedNorth?.controlLine.byGroup["P684::P687"], ids) },
+      laid,
+    ),
+  )
+  const southTable = buildSettingOutTable(
+    withMethodLocalX(
+      { labels, joints, ids, references, geom, adjustmentMm: 0, approvedCambers: approvedCamberByNode(loadedSouth?.controlLine.byGroup["P684::P687"], ids) },
+      laid,
+    ),
+  )
   assert.ok(Math.abs((northTable.nodes[0].global.center.z || 0) - (24.1782 + 4 / 1000)) < 1e-12)
   assert.ok(Math.abs((southTable.nodes[0].global.center.z || 0) - (24.1782 + 9 / 1000)) < 1e-12)
+})
+
+test("local X matches Method B X (m) for pier segment labels in both casting directions", () => {
+  const geom = buildAlignment([ip(0, 0), ip(200, 0)])
+  const profile = buildProfile([{ station: 0, level: 25, lvc: 0 }, { station: 200, level: 25, lvc: 0 }])
+  const forward = layoutMethodB({
+    piers: [
+      { name: "P2", station: 50 },
+      { name: "P3", station: 170 },
+    ],
+    gap: 0.05,
+    segments: [
+      { label: "P2-S00", length: 5 },
+      { label: "P2-M00", length: 10 },
+      { label: "P3-S00", length: 105 },
+    ],
+    offset: 2.5,
+    geom,
+    profile,
+    finalLabel: "P3_End",
+  })
+  assert.equal(forward.direction, 1)
+  const fIds = forward.joints.map((_, index) => nodeStorageId("P2::P3", index, forward.joints.length))
+  const fRefs = { first: [fIds[1]], assign: { [fIds[0]]: fIds[1], [fIds[2]]: fIds[1] } }
+  const fTable = buildSettingOutTable(
+    withMethodLocalX(
+      {
+        labels: forward.nodes.map((node) => node.label),
+        joints: forward.joints,
+        ids: fIds,
+        references: fRefs,
+        geom,
+        adjustmentMm: 0,
+      },
+      forward,
+    ),
+  )
+  ;["P2-S00", "P2-M00", "P3-S00"].forEach((label) => {
+    const index = forward.nodes.findIndex((node) => node.label === label)
+    assert.ok(index >= 0)
+    assert.equal(fTable.nodes[index].local?.center.x, forward.localX[index])
+    assert.equal(fTable.nodes[index].local?.east.x, forward.localX[index])
+    assert.equal(fTable.nodes[index].local?.west.x, forward.localX[index])
+  })
+
+  const backward = layoutMethodB({
+    piers: [
+      { name: "P3", station: 170 },
+      { name: "P2", station: 50 },
+    ],
+    gap: 0.05,
+    segments: [
+      { label: "P3-S00", length: 105 },
+      { label: "P2-M00", length: 10 },
+      { label: "P2-S00", length: 5 },
+    ],
+    offset: 2.5,
+    geom,
+    profile,
+    finalLabel: "P2_End",
+  })
+  assert.equal(backward.direction, -1)
+  const bIds = backward.joints.map((_, index) => nodeStorageId("P3::P2", index, backward.joints.length))
+  const bRefs = { first: [bIds[1]], assign: { [bIds[0]]: bIds[1], [bIds[2]]: bIds[1] } }
+  const bTable = buildSettingOutTable(
+    withMethodLocalX(
+      {
+        labels: backward.nodes.map((node) => node.label),
+        joints: backward.joints,
+        ids: bIds,
+        references: bRefs,
+        geom,
+        adjustmentMm: 0,
+      },
+      backward,
+    ),
+  )
+  backward.localX.forEach((value, index) => {
+    assert.equal(bTable.nodes[index].local?.center.x, value)
+    assert.notEqual(bTable.nodes[index].local?.center.x, backward.joints[index].station)
+  })
+})
+
+test("a missing Method B X (m) stays blank instead of zero", () => {
+  const { geom, laid, ids, references } = straightFrame()
+  const table = buildSettingOutTable({
+    labels: laid.nodes.map((node) => node.label),
+    joints: laid.joints,
+    ids,
+    references,
+    geom,
+    adjustmentMm: 0,
+    methodLocalX: [laid.localX[0], null, laid.localX[2], laid.localX[3]],
+  })
+  assert.equal(table.nodes[1].local?.center.x, null)
+  assert.equal(table.nodes[1].local?.east.x, null)
+  assert.equal(table.nodes[1].local?.center.y, 0)
+  assert.equal(table.localXBlocked, true)
+  assert.match(settingOutExportBlock(false, "local", table), /Method B X/)
 })

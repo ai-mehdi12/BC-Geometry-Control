@@ -1,10 +1,14 @@
+import { canCancelSurvey, canSubmitSurvey } from "./auth/permissions"
+import type { UserRole } from "./auth/roles"
 import { targetElevationM, type ErectionSurveyRecord, type ErectionTriple } from "./erection-sheet"
+import type { SettingOutNode } from "./setting-out"
 
 export const SEGMENT_SURVEY_STATUSES = ["Not Cast", "Ready", "Cast"] as const
 export type SegmentSurveyStatus = (typeof SEGMENT_SURVEY_STATUSES)[number]
 
 export const NOT_CAST_MESSAGE = "This segment is not approved for casting. Please complete F/T Setting Target approval first."
 export const SURVEY_LOCKED_MESSAGE = "This survey has already been submitted."
+export const SURVEY_CANCEL_NONE_MESSAGE = "This segment has no submitted survey to cancel."
 
 export const SURVEY_SIDES = ["west", "center", "east"] as const
 export type SurveySide = (typeof SURVEY_SIDES)[number]
@@ -12,6 +16,27 @@ export const SURVEY_FIELDS = ["x", "y", "z"] as const
 export type SurveyField = (typeof SURVEY_FIELDS)[number]
 
 export type SurveyPoint = { x: number | null; y: number | null; z: number | null }
+
+export type SurveyGlobalTarget = { x: number | null; y: number | null }
+
+/** Approved Setting Out global X/Y for West, Center, and East on the selected segment node. */
+export function surveyTargetGlobalXY(node: SettingOutNode | undefined) {
+  const from = (side: SurveySide): SurveyGlobalTarget => {
+    const point = node?.global[side]
+    const x = point?.x
+    const y = point?.y
+    return {
+      x: x != null && Number.isFinite(x) ? x : null,
+      y: y != null && Number.isFinite(y) ? y : null,
+    }
+  }
+  return { west: from("west"), center: from("center"), east: from("east") }
+}
+
+export function surveyTargetGlobalReady(node: SettingOutNode | undefined) {
+  const targets = surveyTargetGlobalXY(node)
+  return SURVEY_SIDES.every((side) => targets[side].x != null && targets[side].y != null)
+}
 
 export type SurveyDraft = {
   stageId: string
@@ -41,6 +66,10 @@ export type SurveySnapshot = SurveyDraft & {
   baseElevation: number | null
   targetZ: ErectionTriple
   targetY: ErectionTriple
+  /** Frozen Setting Out global X at submission. Older records omit this. */
+  targetGlobalX?: ErectionTriple
+  /** Frozen Setting Out global Y at submission. Older records omit this. */
+  targetGlobalY?: ErectionTriple
   submittedAt: string
 }
 
@@ -127,6 +156,8 @@ function copySnapshot(snapshot: SurveySnapshot): SurveySnapshot {
     baseElevation: snapshot.baseElevation,
     targetZ: { ...snapshot.targetZ },
     targetY: { ...snapshot.targetY },
+    targetGlobalX: snapshot.targetGlobalX ? { ...snapshot.targetGlobalX } : undefined,
+    targetGlobalY: snapshot.targetGlobalY ? { ...snapshot.targetGlobalY } : undefined,
     submittedAt: snapshot.submittedAt,
   }
 }
@@ -178,6 +209,8 @@ function snapshotFrom(value: unknown): SurveySnapshot | null {
     baseElevation: finite(raw.baseElevation),
     targetZ: triple(raw.targetZ),
     targetY: triple(raw.targetY),
+    targetGlobalX: raw.targetGlobalX ? triple(raw.targetGlobalX) : undefined,
+    targetGlobalY: raw.targetGlobalY ? triple(raw.targetGlobalY) : undefined,
     submittedAt: String(raw.submittedAt || ""),
   }
 }
@@ -411,6 +444,75 @@ export function pasteSurveyCoordinates(draft: SurveyDraft, startSide: SurveySide
   return next
 }
 
+export type SurveyCancellationContext = {
+  bcmKey: string
+  nodeId: string
+  projectId?: string
+  packageName?: string
+}
+
+export function surveySubmitAuthorized(role?: UserRole | null): { ok: true } | { ok: false; message: string } {
+  if (role && !canSubmitSurvey(role)) return { ok: false, message: "Your role cannot submit survey measurements." }
+  return { ok: true }
+}
+
+/** Survey cancellation stays limited to Supervisor and Surveyor accounts. */
+export function surveyCancellationAuthorized(
+  _context: SurveyCancellationContext,
+  role?: UserRole | null,
+): { ok: true } | { ok: false; message: string } {
+  if (role && !canCancelSurvey(role)) return { ok: false, message: "Your role cannot cancel submitted surveys." }
+  return { ok: true }
+}
+
+/**
+ * Removes the active submitted survey for one segment node.
+ * The last measurement values return to an editable draft; F/T casting approval is unchanged.
+ */
+export function cancelNodeSurvey(input: {
+  surveys: SurveyState | undefined
+  bcmKey: string
+  nodeId: string
+  nodeLabel?: string
+  projectId?: string
+  packageName?: string
+  role?: UserRole | null
+}): { ok: true; surveys: SurveyState; message: string } | { ok: false; message: string } {
+  const id = String(input.nodeId || "").trim()
+  const label = String(input.nodeLabel || "").trim() || id
+  if (!id) return { ok: false, message: "Select a segment node." }
+  const auth = surveyCancellationAuthorized(
+    {
+      bcmKey: input.bcmKey,
+      nodeId: id,
+      projectId: input.projectId,
+      packageName: input.packageName,
+    },
+    input.role,
+  )
+  if (!auth.ok) return { ok: false, message: auth.message }
+  const state = normalizeSurveys(input.surveys)
+  const group = groupOf(state, input.bcmKey)
+  const existing = group.nodes[id]
+  if (!existing?.approved) return { ok: false, message: SURVEY_CANCEL_NONE_MESSAGE }
+  const draft = copyDraft(existing.approved)
+  const record: NodeSurvey = { nodeId: id, draft, approved: null, history: [] }
+  return {
+    ok: true,
+    message: `Survey cancelled for ${label}.`,
+    surveys: {
+      ...state,
+      byGroup: {
+        ...state.byGroup,
+        [input.bcmKey]: {
+          selectedId: id,
+          nodes: { ...group.nodes, [id]: record },
+        },
+      },
+    },
+  }
+}
+
 export function submitNodeSurvey(input: {
   surveys: SurveyState | undefined
   bcmKey: string
@@ -420,16 +522,21 @@ export function submitNodeSurvey(input: {
   controlLineMm: number | null
   settingOutZ: ErectionTriple
   settingOutY: ErectionTriple
+  targetGlobalX?: ErectionTriple
+  targetGlobalY?: ErectionTriple
   /** Camber-free base. When supplied, every side uses this elevation plus the control line. */
   baseElevation?: number | null
   projectId?: string
   packageName?: string
   castingApprovalId?: string
   submittedAt?: string
+  role?: UserRole | null
 }): { ok: true; surveys: SurveyState; message: string } | { ok: false; message: string } {
   const id = String(input.nodeId || "").trim()
   const label = String(input.nodeLabel || "").trim() || id
   if (!id) return { ok: false, message: "Select a segment node." }
+  const submitAuth = surveySubmitAuthorized(input.role)
+  if (!submitAuth.ok) return submitAuth
   const state = normalizeSurveys(input.surveys)
   const group = groupOf(state, input.bcmKey)
   const existing = group.nodes[id]
@@ -483,6 +590,20 @@ export function submitNodeSurvey(input: {
     baseElevation,
     targetZ,
     targetY,
+    targetGlobalX: input.targetGlobalX
+      ? {
+          west: finite(input.targetGlobalX.west),
+          center: finite(input.targetGlobalX.center),
+          east: finite(input.targetGlobalX.east),
+        }
+      : undefined,
+    targetGlobalY: input.targetGlobalY
+      ? {
+          west: finite(input.targetGlobalY.west),
+          center: finite(input.targetGlobalY.center),
+          east: finite(input.targetGlobalY.east),
+        }
+      : undefined,
     submittedAt,
   }
   const record: NodeSurvey = { nodeId: id, draft: copyDraft(draft), approved: snapshot, history: [] }
@@ -496,6 +617,43 @@ export function submitNodeSurvey(input: {
         [input.bcmKey]: { selectedId: id, nodes: { ...group.nodes, [id]: record } },
       },
     },
+  }
+}
+
+/** Full submitted snapshot for one erection record id. Drafts are omitted. */
+export function surveySnapshotForRecord(surveys: SurveyState | undefined, bcmKey: string, recordId: string): SurveySnapshot | null {
+  const id = String(recordId || "").trim()
+  if (!id) return null
+  const group = normalizeSurveys(surveys).byGroup[bcmKey]
+  if (!group) return null
+  for (const node of Object.values(group.nodes)) {
+    const candidates = [...(node.history || []), ...(node.approved ? [node.approved] : [])]
+    const match = candidates.find((snapshot) => snapshot.id === id)
+    if (match) return match
+  }
+  return null
+}
+
+export function surveyGlobalFromSnapshot(snapshot: SurveySnapshot | null | undefined): {
+  x: ErectionTriple
+  y: ErectionTriple
+  z: ErectionTriple
+} {
+  const side = (name: SurveySide) => {
+    const point = snapshot?.[name]
+    const x = point?.x
+    const y = point?.y
+    const z = point?.z
+    return {
+      x: x != null && Number.isFinite(x) ? x : null,
+      y: y != null && Number.isFinite(y) ? y : null,
+      z: z != null && Number.isFinite(z) ? z : null,
+    }
+  }
+  return {
+    x: { west: side("west").x, center: side("center").x, east: side("east").x },
+    y: { west: side("west").y, center: side("center").y, east: side("east").y },
+    z: { west: side("west").z, center: side("center").z, east: side("east").z },
   }
 }
 
@@ -515,6 +673,23 @@ function toErectionRecord(nodeId: string, approved: SurveySnapshot): ErectionSur
     surveyedOn: approved.surveyedOn,
     targetZ: { ...approved.targetZ },
     targetY: { ...approved.targetY },
+    targetGlobalX: approved.targetGlobalX ? { ...approved.targetGlobalX } : undefined,
+    targetGlobalY: approved.targetGlobalY ? { ...approved.targetGlobalY } : undefined,
+    surveyX: {
+      west: finite(approved.west.x),
+      center: finite(approved.center.x),
+      east: finite(approved.east.x),
+    },
+    surveyY: {
+      west: finite(approved.west.y),
+      center: finite(approved.center.y),
+      east: finite(approved.east.y),
+    },
+    surveyZ: {
+      west: finite(approved.west.z),
+      center: finite(approved.center.z),
+      east: finite(approved.east.z),
+    },
   }
 }
 

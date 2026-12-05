@@ -6,18 +6,21 @@ export const ERECTION_SIDES = ["West", "Center", "East"] as const
 /**
  * Read-only sheet rows, in display order. There is no survey-correction row.
  * `span: "node"` draws one cell across West, Center, and East.
- * `itemRows` is 2 when the Item name covers the vertical and lateral lines.
+ * Rows 4–6 each span three coordinate lines: Global X, Global Y, and Z.
  */
 export const ERECTION_ROWS = [
   { key: "station", item: "1. Station", itemRows: 1, description: "Longitudinal (X)", unit: "m", shade: "design", span: "node" },
   { key: "theoretical", item: "2. Theoretical Elevation", itemRows: 1, description: "Vertical (Z)", unit: "m", shade: "design", span: "point" },
   { key: "controlLine", item: "3. Control Line Value", itemRows: 1, description: "Vertical (Z)", unit: "mm", shade: "design", span: "node" },
-  { key: "targetZ", item: "4. Target Elevation", itemRows: 2, description: "Vertical (Z)", unit: "m", shade: "target", span: "point" },
-  { key: "targetY", item: "", itemRows: 0, description: "Lateral (Y)", unit: "m", shade: "target", span: "point" },
-  { key: "surveyZ", item: "5. Survey", itemRows: 2, description: "Vertical (Z)", unit: "m", shade: "survey", span: "point" },
-  { key: "surveyY", item: "", itemRows: 0, description: "Lateral (Y)", unit: "m", shade: "survey", span: "point" },
-  { key: "errorZ", item: "6. Erection Error", itemRows: 2, description: "Vertical (Z)", unit: "mm", shade: "error", span: "point" },
-  { key: "errorY", item: "", itemRows: 0, description: "Lateral (Y)", unit: "mm", shade: "error", span: "point" },
+  { key: "targetX", item: "4. Target Coordinates", itemRows: 3, description: "Global X", unit: "m", shade: "target", span: "point" },
+  { key: "targetY", item: "", itemRows: 0, description: "Global Y", unit: "m", shade: "target", span: "point" },
+  { key: "targetZ", item: "", itemRows: 0, description: "Z", unit: "m", shade: "target", span: "point" },
+  { key: "surveyX", item: "5. Survey Coordinates", itemRows: 3, description: "Global X", unit: "m", shade: "survey", span: "point" },
+  { key: "surveyY", item: "", itemRows: 0, description: "Global Y", unit: "m", shade: "survey", span: "point" },
+  { key: "surveyZ", item: "", itemRows: 0, description: "Z", unit: "m", shade: "survey", span: "point" },
+  { key: "errorX", item: "6. Erection Error", itemRows: 3, description: "X", unit: "mm", shade: "error", span: "point" },
+  { key: "errorY", item: "", itemRows: 0, description: "Y", unit: "mm", shade: "error", span: "point" },
+  { key: "errorZ", item: "", itemRows: 0, description: "Z", unit: "mm", shade: "error", span: "point" },
   { key: "temperature", item: "7. Temperature", itemRows: 1, description: "For record", unit: "°C", shade: "record", span: "node" },
   { key: "date", item: "8. Survey Date", itemRows: 1, description: "For record", unit: "Date", shade: "record", span: "node" },
   { key: "stage", item: "9. Construction Stage", itemRows: 1, description: "Construction Stage", unit: "—", shade: "record", span: "node" },
@@ -49,7 +52,13 @@ export type ErectionSurveyRecord = {
   surveyedOn: string
   /** Fixed at submission. When present, a later setting-out change does not move this target. */
   targetZ?: ErectionTriple | null
+  /** Local lateral Y frozen at submission. */
   targetY?: ErectionTriple | null
+  targetGlobalX?: ErectionTriple | null
+  targetGlobalY?: ErectionTriple | null
+  surveyX?: ErectionTriple | null
+  surveyY?: ErectionTriple | null
+  surveyZ?: ErectionTriple | null
 }
 
 export type ErectionTriple = { center: number | null; east: number | null; west: number | null }
@@ -62,12 +71,15 @@ export type ErectionNode = {
   controlLineMm: number | null
   stageId: string
   stageName: string
-  targetZ: ErectionTriple
+  targetX: ErectionTriple
   targetY: ErectionTriple
-  surveyZ: ErectionTriple
+  targetZ: ErectionTriple
+  surveyX: ErectionTriple
   surveyY: ErectionTriple
-  errorZ: ErectionTriple
+  surveyZ: ErectionTriple
+  errorX: ErectionTriple
   errorY: ErectionTriple
+  errorZ: ErectionTriple
   temperatureC: number | null
   surveyedOn: string
 }
@@ -88,13 +100,13 @@ function emptyTriple(): ErectionTriple {
   return triple(null, null, null)
 }
 
-function sideZ(point: SettingOutTriple | undefined): number | null {
-  return finite(point?.z)
+function readStoredTriple(source: ErectionTriple | null | undefined): ErectionTriple {
+  if (!source) return emptyTriple()
+  return triple(finite(source.center), finite(source.east), finite(source.west))
 }
 
-function sideY(point: SettingOutTriple | undefined, ready: boolean): number | null {
-  if (!ready) return null
-  return finite(point?.y)
+function sideZ(point: SettingOutTriple | undefined): number | null {
+  return finite(point?.z)
 }
 
 /** Target Z uses the adjusted setting-out elevation and the survey record's fixed control line. */
@@ -117,6 +129,20 @@ function mapTriple(point: ErectionTriple, convert: (value: number | null) => num
   return triple(convert(point.center), convert(point.east), convert(point.west))
 }
 
+function targetZForRecord(survey: ErectionSurveyRecord, theoreticalZ: ErectionTriple): ErectionTriple {
+  if (survey.targetZ) return readStoredTriple(survey.targetZ)
+  const controlLineMm = finite(survey.controlLineMm)
+  const storedBase = survey.baseElevation != null && Number.isFinite(survey.baseElevation) ? survey.baseElevation : null
+  if (storedBase != null) {
+    return triple(
+      targetElevationM(storedBase, controlLineMm),
+      targetElevationM(storedBase, controlLineMm),
+      targetElevationM(storedBase, controlLineMm),
+    )
+  }
+  return mapTriple(theoreticalZ, (z) => targetElevationM(z, controlLineMm))
+}
+
 /**
  * Approved geometry sheet for one BCM.
  * Survey cells stay blank until an approved record is supplied for that node id.
@@ -125,7 +151,7 @@ function mapTriple(point: ErectionTriple, convert: (value: number | null) => num
 export function buildErectionSheet(input: {
   ids: string[]
   labels: string[]
-  stationX: number[]
+  stationX: (number | null)[]
   settingOut: SettingOutTable
   surveys?: ErectionSurveyRecord[] | null
 }): ErectionSheet {
@@ -140,56 +166,40 @@ export function buildErectionSheet(input: {
     const survey = byId.get(id)
     const stationX = finite(input.stationX[index])
     const theoreticalZ = triple(sideZ(setting?.global.center), sideZ(setting?.global.east), sideZ(setting?.global.west))
-    const ready = Boolean(setting?.localReady && setting.local)
-    const targetY = triple(
-      sideY(setting?.local?.center, ready),
-      sideY(setting?.local?.east, ready),
-      sideY(setting?.local?.west, ready),
-    )
-    const controlLineMm = survey ? finite(survey.controlLineMm) : null
-    const storedBase = survey && survey.baseElevation != null && Number.isFinite(survey.baseElevation) ? survey.baseElevation : null
-    const targetZ = !survey
-      ? emptyTriple()
-      : storedBase != null
-        ? triple(
-            targetElevationM(storedBase, controlLineMm),
-            targetElevationM(storedBase, controlLineMm),
-            targetElevationM(storedBase, controlLineMm),
-          )
-        : survey.targetZ
-          ? triple(finite(survey.targetZ.center), finite(survey.targetZ.east), finite(survey.targetZ.west))
-          : mapTriple(theoreticalZ, (z) => targetElevationM(z, controlLineMm))
-    const storedTargetY = survey?.targetY
-      ? triple(finite(survey.targetY.center), finite(survey.targetY.east), finite(survey.targetY.west))
-      : null
-    const shownTargetY = !survey ? emptyTriple() : storedTargetY || targetY
-    const surveyZ = survey
-      ? triple(finite(survey.center?.verticalZ), finite(survey.east?.verticalZ), finite(survey.west?.verticalZ))
-      : emptyTriple()
-    const surveyY = survey
-      ? triple(finite(survey.center?.lateralY), finite(survey.east?.lateralY), finite(survey.west?.lateralY))
-      : emptyTriple()
+    const targetX = !survey ? emptyTriple() : readStoredTriple(survey.targetGlobalX)
+    const targetY = !survey ? emptyTriple() : readStoredTriple(survey.targetGlobalY)
+    const targetZ = !survey ? emptyTriple() : targetZForRecord(survey, theoreticalZ)
+    const surveyX = !survey ? emptyTriple() : readStoredTriple(survey.surveyX)
+    const surveyY = !survey ? emptyTriple() : readStoredTriple(survey.surveyY)
+    const surveyZ = !survey ? emptyTriple() : readStoredTriple(survey.surveyZ)
     return {
       id,
       label: String(input.labels[index] ?? setting?.label ?? "").trim(),
       stationX,
       theoreticalZ,
-      controlLineMm,
+      controlLineMm: survey ? finite(survey.controlLineMm) : null,
       stageId: survey ? String(survey.stageId || "") : "",
       stageName: survey ? String(survey.stageName || "") : "",
+      targetX,
+      targetY,
       targetZ,
-      targetY: shownTargetY,
-      surveyZ,
+      surveyX,
       surveyY,
+      surveyZ,
+      errorX: triple(
+        erectionErrorMm(targetX.center, surveyX.center),
+        erectionErrorMm(targetX.east, surveyX.east),
+        erectionErrorMm(targetX.west, surveyX.west),
+      ),
+      errorY: triple(
+        erectionErrorMm(targetY.center, surveyY.center),
+        erectionErrorMm(targetY.east, surveyY.east),
+        erectionErrorMm(targetY.west, surveyY.west),
+      ),
       errorZ: triple(
         erectionErrorMm(targetZ.center, surveyZ.center),
         erectionErrorMm(targetZ.east, surveyZ.east),
         erectionErrorMm(targetZ.west, surveyZ.west),
-      ),
-      errorY: triple(
-        erectionErrorMm(shownTargetY.center, surveyY.center),
-        erectionErrorMm(shownTargetY.east, surveyY.east),
-        erectionErrorMm(shownTargetY.west, surveyY.west),
       ),
       temperatureC: survey ? finite(survey.temperatureC) : null,
       surveyedOn: survey ? String(survey.surveyedOn || "") : "",

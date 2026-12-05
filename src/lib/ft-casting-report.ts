@@ -1,7 +1,14 @@
 import { jsPDF } from "jspdf"
 import autoTable from "jspdf-autotable"
 import type { CastingApproval } from "./casting-approval"
-import { formSettingDate, formSettingForExport, formSettingPdfFilename, formSettingPierHeading, formSettingX } from "./form-setting-sheet"
+import {
+  formSettingAdjustmentPdfTableBody,
+  formSettingDate,
+  formSettingForExport,
+  formSettingPdfFilename,
+  formSettingPierHeading,
+  formSettingX,
+} from "./form-setting-sheet"
 
 const CANCELLED_MARK = "CANCELLED - NOT VALID FOR CASTING"
 
@@ -13,6 +20,8 @@ function textNumber(value: number | null, digits: number) {
 
 export type FtCastingReport = {
   approval: CastingApproval
+  /** Approved Setting Out local X (m) at Center for the segment on this sheet. */
+  settingOutLocalXCenter?: number | null
   imageDataUrl?: string | null
 }
 
@@ -65,15 +74,46 @@ export function ftCastingPdf(report: FtCastingReport) {
     doc.setFontSize(8)
     doc.text(value, x0 + boxW / 2, boxY + 5.6, { align: "center" })
   })
-  let cursor = 36
+  const rowTop = 40
+  const gap = 3
+  const tableW = Math.min(56, width * 0.32)
+  const imageW = width - tableW - gap
+  const imageH = imageW * TRAVELLER_ASPECT
+  const localXCenter =
+    report.settingOutLocalXCenter != null && Number.isFinite(report.settingOutLocalXCenter)
+      ? report.settingOutLocalXCenter
+      : null
+  doc.setFont("helvetica", "bold")
+  doc.setFontSize(7.5)
+  doc.text("F/T SETTING ADJUSTMENTS", left + tableW / 2, rowTop, { align: "center" })
+  autoTable(doc, {
+    startY: rowTop + 3,
+    margin: { left, right: pageWidth - left - tableW },
+    tableWidth: tableW,
+    theme: "grid",
+    pageBreak: "avoid",
+    rowPageBreak: "avoid",
+    head: [["Item", "Unit", "Center"]],
+    body: formSettingAdjustmentPdfTableBody({
+      stationLocalXCenter: localXCenter,
+      settingOutZ: approval.settingOutZ,
+      siteZ: approval.siteZ,
+      wetConcreteZ: approval.wetConcreteZ,
+    }).map((row) => [...row]),
+    styles: { fontSize: 6.5, halign: "center", valign: "middle", lineWidth: 0.2, lineColor: 0, textColor: 0, cellPadding: 0.9 },
+    headStyles: { fillColor: [232, 245, 233], textColor: 0, fontStyle: "bold" },
+    bodyStyles: { fillColor: 255 },
+    columnStyles: { 0: { halign: "left", fontStyle: "bold", cellWidth: 24 } },
+  })
+  const tableBottom = (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? rowTop + 34
+  const blockH = Math.max(tableBottom - rowTop, imageH)
   if (report.imageDataUrl) {
-    const imageWidth = Math.min(width, 108)
-    const imageHeight = imageWidth * TRAVELLER_ASPECT
-    const imageX = left + (width - imageWidth) / 2
-    doc.addImage(report.imageDataUrl, "PNG", imageX, cursor, imageWidth, imageHeight)
-    drawTravellerMarks(doc, imageX, cursor, imageWidth, imageHeight, approval.existingLabel, segment)
-    cursor += imageHeight + 3
+    const imageX = left + tableW + gap
+    const imageY = rowTop + (blockH - imageH) / 2
+    doc.addImage(report.imageDataUrl, "PNG", imageX, imageY, imageW, imageH)
+    drawTravellerMarks(doc, imageX, imageY, imageW, imageH, approval.existingLabel, segment)
   }
+  let cursor = rowTop + blockH + 3
   const planHeight = 40
   drawSegment(doc, left, cursor, width, planHeight, segment)
   cursor += planHeight + 5
@@ -131,6 +171,8 @@ export function formSettingSheetPdf(input: {
   approval: CastingApproval | null | undefined
   segmentLabel: string
   stationX: number | null
+  /** Approved Setting Out local X (m) at Center for this segment. */
+  settingOutLocalXCenter?: number | null
   selfReferenced?: boolean
   imageDataUrl?: string | null
 }) {
@@ -150,6 +192,7 @@ export function formSettingSheetPdf(input: {
       existingLabel: input.selfReferenced ? "" : approval.existingLabel,
       formSetting: snapshot,
     },
+    settingOutLocalXCenter: input.settingOutLocalXCenter ?? null,
     imageDataUrl: input.imageDataUrl,
   })
   return {

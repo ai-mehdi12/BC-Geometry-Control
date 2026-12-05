@@ -4,6 +4,7 @@ import { buildErectionSheet, targetElevationM } from "../src/lib/erection-sheet"
 import { SURVEY_TAB_LABELS } from "../src/lib/navigation"
 import type { SettingOutTable } from "../src/lib/setting-out"
 import {
+  cancelNodeSurvey,
   chosenErectionRecords,
   displayedSurvey,
   editorDraft,
@@ -16,6 +17,9 @@ import {
   segmentSurveyStatus,
   SURVEY_LOCKED_MESSAGE,
   submitNodeSurvey,
+  surveyCancellationAuthorized,
+  surveyTargetGlobalReady,
+  surveyTargetGlobalXY,
   writeSurveyDraft,
   type SurveyState,
 } from "../src/lib/survey-submission"
@@ -67,6 +71,18 @@ test("Cast & Survey opens on Survey Submission", () => {
   assert.deepEqual(SURVEY_TAB_LABELS, ["Survey Submission"])
 })
 
+test("survey targets use Setting Out global X and Y for West Center and East", () => {
+  const targets = surveyTargetGlobalXY(settingOut().nodes[0])
+  assert.equal(targets.west.x, 0)
+  assert.equal(targets.west.y, -4)
+  assert.equal(targets.center.x, 0)
+  assert.equal(targets.center.y, 0)
+  assert.equal(targets.east.x, 0)
+  assert.equal(targets.east.y, 4)
+  assert.equal(surveyTargetGlobalReady(settingOut().nodes[0]), true)
+  assert.equal(surveyTargetGlobalReady(undefined), false)
+})
+
 test("each node keeps its own stage, measurements, and draft", () => {
   let surveys: SurveyState = { group: 0, byGroup: {} }
   surveys = writeSurveyDraft(surveys, "P2::P3", "bcm#0", draftFor("1", 25))
@@ -115,6 +131,8 @@ test("submission fixes the stage target and a later control line does not move i
     controlLineMm: 10,
     settingOutZ: { center: 25, east: 25.1, west: 24.9 },
     settingOutY: { center: 0, east: 4.25, west: -4.25 },
+    targetGlobalX: { west: -4, center: 0, east: 4 },
+    targetGlobalY: { west: -4.25, center: 0, east: 4.25 },
     submittedAt: "2026-11-17T00:00:00.000Z",
   })
   assert.equal(submitted.ok, true)
@@ -147,6 +165,7 @@ test("submission fixes the stage target and a later control line does not move i
   assert.equal(sheet.nodes[0].controlLineMm, 10)
   assert.equal(sheet.nodes[0].surveyZ.center, 25.012)
   assert.equal(sheet.nodes[0].surveyY.west, -4.2)
+  assert.equal(sheet.nodes[0].targetY.west, -4.25)
   assert.equal(sheet.nodes[0].errorZ.center, (25.01 - 25.012) * 1000)
   assert.equal(sheet.nodes[0].errorY.west, (-4.25 - -4.2) * 1000)
   assert.equal(sheet.nodes[0].temperatureC, 26.5)
@@ -164,6 +183,54 @@ test("submission fixes the stage target and a later control line does not move i
     settingOutY: { center: 0, east: 4.25, west: -4.25 },
   })
   assert.equal(blocked.ok, false)
+})
+
+test("cancelling a submitted survey restores Ready and removes erection records", () => {
+  const first = submitNodeSurvey({
+    surveys: writeSurveyDraft({ group: 0, byGroup: {} }, "P2::P3", "bcm#0", draftFor("3", 25)),
+    bcmKey: "P2::P3",
+    nodeId: "bcm#0",
+    nodeLabel: "P2-M00",
+    stageName: "After Prestressing",
+    controlLineMm: 10,
+    settingOutZ: { center: 25, east: 25, west: 25 },
+    settingOutY: { center: 0, east: 4, west: -4 },
+    submittedAt: "2026-11-17T00:00:00.000Z",
+  })
+  assert.equal(first.ok, true)
+  if (!first.ok) return
+  assert.equal(surveyCancellationAuthorized({ bcmKey: "P2::P3", nodeId: "bcm#0" }).ok, true)
+  const cancelled = cancelNodeSurvey({
+    surveys: first.surveys,
+    bcmKey: "P2::P3",
+    nodeId: "bcm#0",
+    nodeLabel: "P2-M00",
+  })
+  assert.equal(cancelled.ok, true)
+  if (!cancelled.ok) return
+  const node = cancelled.surveys.byGroup["P2::P3"].nodes["bcm#0"]
+  assert.equal(node.approved, null)
+  assert.equal(node.history.length, 0)
+  assert.equal(node.draft?.center.z, 25.002)
+  assert.equal(segmentSurveyStatus(node, true), "Ready")
+  assert.equal(segmentSurveyStatus(node, false), "Not Cast")
+  assert.equal(erectionRecords(cancelled.surveys, "P2::P3").length, 0)
+  const again = submitNodeSurvey({
+    surveys: writeSurveyDraft(cancelled.surveys, "P2::P3", "bcm#0", { ...draftFor("3", 25.01), stageId: "3" }),
+    bcmKey: "P2::P3",
+    nodeId: "bcm#0",
+    nodeLabel: "P2-M00",
+    stageName: "After Prestressing",
+    controlLineMm: 12,
+    settingOutZ: { center: 25, east: 25, west: 25 },
+    settingOutY: { center: 0, east: 4, west: -4 },
+    submittedAt: "2026-11-18T00:00:00.000Z",
+  })
+  assert.equal(again.ok, true)
+  if (!again.ok) return
+  assert.equal(again.surveys.byGroup["P2::P3"].nodes["bcm#0"].history.length, 0)
+  assert.equal(again.surveys.byGroup["P2::P3"].nodes["bcm#0"].approved?.controlLineMm, 12)
+  assert.equal(erectionRecords(again.surveys, "P2::P3").length, 1)
 })
 
 test("a second submission does not replace the submitted survey record", () => {
@@ -272,6 +339,8 @@ test("stage target uses the camber-free base once and stays fixed after submissi
     packageName: "P684_P687",
     settingOutZ: { center: 28.181, east: 28.181, west: 28.181 },
     settingOutY: { center: 0, east: 4.25, west: -4.25 },
+    targetGlobalX: { west: -4, center: 0, east: 4 },
+    targetGlobalY: { west: -4, center: 0, east: 4 },
     submittedAt: "2026-11-18T01:00:00.000Z",
   })
   assert.equal(submitted.ok, true)
@@ -316,9 +385,9 @@ test("stage target uses the camber-free base once and stays fixed after submissi
   assert.equal(node.targetZ.center, 28.181)
   assert.equal(node.targetZ.east, 28.181)
   assert.equal(node.targetZ.west, 28.181)
-  assert.equal(node.targetY.west, -4.25)
+  assert.equal(node.targetY.west, -4)
   assert.equal(node.targetY.center, 0)
-  assert.equal(node.targetY.east, 4.25)
+  assert.equal(node.targetY.east, 4)
   assert.equal(node.surveyZ.west, 28.2)
   assert.equal(node.surveyY.west, -4.2)
   assert.equal(node.errorZ.center, ((node.targetZ.center || 0) - (node.surveyZ.center || 0)) * 1000)
