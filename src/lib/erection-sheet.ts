@@ -117,12 +117,12 @@ export function targetElevationM(settingOutZ: number | null, controlLineMm: numb
   return z + line / 1000
 }
 
-/** Vertical and lateral erection error, in millimetres. Positive means the target is above or to the positive side of the survey. */
+/** Erection error in millimetres. Positive means the survey is above or to the positive side of the target. */
 export function erectionErrorMm(target: number | null, measured: number | null): number | null {
   const left = finite(target)
   const right = finite(measured)
   if (left == null || right == null) return null
-  return (left - right) * 1000
+  return (right - left) * 1000
 }
 
 function mapTriple(point: ErectionTriple, convert: (value: number | null) => number | null): ErectionTriple {
