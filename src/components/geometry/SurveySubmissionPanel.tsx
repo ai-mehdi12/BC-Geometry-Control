@@ -632,7 +632,7 @@ export function SurveySubmissionPanel({
                         <button
                           type="button"
                           className={submitted ? "survey-submit submitted" : "survey-submit"}
-                          disabled={submitted || phase === "submitting" || cancelPhase === "cancelling" || !stage || !lineReady || previewTargetZ == null || !globalTargetsReady}
+                          disabled={submitted || phase === "submitting" || cancelPhase === "cancelling" || !stage || targetStageLine == null || previewTargetZ == null || !globalTargetsReady}
                           onClick={() => { void submit() }}
                         >
                           {submitted ? null : <SendIcon />}
