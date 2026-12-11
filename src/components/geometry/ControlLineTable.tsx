@@ -22,7 +22,9 @@ export function ControlLineTable({ readOnly = false, labels, ids, localX, elevat
   const [focus, setFocus] = useState<number | null>(null)
   const [rangeEnd, setRangeEnd] = useState<number | null>(null)
   const [draftText, setDraftText] = useState<Record<number, string>>({})
+  const [surveyStageByNode, setSurveyStageByNode] = useState<Record<string, string>>({})
   const columnCount = labels.length
+  const stageNames = stages.map((stage) => stage.name.trim() || "Stage")
 
   const focusInput = useCallback((col: number) => {
     const input = tableRef.current?.querySelector<HTMLInputElement>(`input[data-col="${col}"]`)
@@ -107,6 +109,35 @@ export function ControlLineTable({ readOnly = false, labels, ids, localX, elevat
                   {label}
                 </th>
               ))}
+            </tr>
+            <tr className="survey-stage-row">
+              <th className="name sticky-col">Survey Stage selection</th>
+              {labels.map((label, index) => {
+                const nodeId = ids[index] || label
+                const selected = stageNames.includes(surveyStageByNode[nodeId] || "") ? surveyStageByNode[nodeId] : ""
+                return (
+                  <td key={`${nodeId}-survey-stage`}>
+                    <select
+                      className="survey-stage-select"
+                      aria-label={`Survey stage for ${label}`}
+                      title={selected || "Select stage"}
+                      value={selected}
+                      disabled={readOnly || stageNames.length === 0}
+                      onChange={(event) => {
+                        const value = event.target.value
+                        setSurveyStageByNode((prev) => ({ ...prev, [nodeId]: value }))
+                      }}
+                    >
+                      <option value="">{stageNames.length ? "Select stage" : "No stages"}</option>
+                      {stageNames.map((name, stageIndex) => (
+                        <option key={`${name}-${stageIndex}`} value={name}>
+                          {name}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                )
+              })}
             </tr>
             <tr className="x-row deflection-hdr-2">
               <th className="name sticky-col">X (m)</th>
@@ -207,7 +238,7 @@ export function ControlLineTable({ readOnly = false, labels, ids, localX, elevat
         </table>
       </div>
       <p className="note">
-        Camber is in millimeters and is the only editable row. Control Line = Deflection + Camber. Paste a tab-separated camber row from Excel. Blank camber cells stay blank. X, elevation, node numbers, and control lines are read-only.
+        Camber is in millimeters and is the only numeric row you can edit. Survey Stage selection is chosen per segment on this table only. Control Line = Deflection + Camber. Paste a tab-separated camber row from Excel. Blank camber cells stay blank. X, elevation, node numbers, and control lines are read-only.
       </p>
     </div>
   )
