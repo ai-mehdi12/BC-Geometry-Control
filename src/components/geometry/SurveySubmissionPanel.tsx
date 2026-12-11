@@ -5,7 +5,7 @@ import { createPortal } from "react-dom"
 import { activeCastingApproval, approvedSurveyStage, castingApprovalsFor } from "@/lib/casting-approval"
 import { deflectionGroupForState, methodBDeflectionReference, parseClipboardGrid } from "@/lib/construction-deflection"
 import { controlLayoutForGroup } from "@/lib/control-layout"
-import { buildControlLineTable } from "@/lib/control-line"
+import { buildControlLineTable, surveyStageForNode } from "@/lib/control-line"
 import { readReferences } from "@/lib/geometry/casting-reference"
 import { fmt, picture, readNumber, type AppState } from "@/lib/model"
 import { buildErectionSheet, targetElevationM } from "@/lib/erection-sheet"
@@ -33,6 +33,7 @@ import {
   submitNodeSurvey,
   surveyTargetGlobalReady,
   surveyTargetGlobalXY,
+  targetStageControlLineMm,
   withSurveyGroup,
   writeSurveyDraft,
   type SurveyDraft,
@@ -178,14 +179,13 @@ export function SurveySubmissionPanel({
   const baseElevation = activeIndex >= 0 ? adjustedElevation(packed.layout.joints[activeIndex]?.z, adjustmentMm) : null
   const globalTargets = surveyTargetGlobalXY(settingNode)
   const globalTargetsReady = surveyTargetGlobalReady(settingNode)
-  const line = stage ? stage.controlLineMm : !fixedStage && historical ? historical.controlLineMm : null
-  const lineReady = line != null && Number.isFinite(line)
-  const previewTargetZ = stage && lineReady ? targetElevationM(baseElevation, line) : null
-  const shownTargetZ = stage
+  const stageLabel = surveyStageForNode(state.controlLine?.byGroup?.[packed.key], activeId)
+  const targetStageLine = targetStageControlLineMm(stages, stageLabel)
+  const previewTargetZ = targetStageLine != null ? targetElevationM(baseElevation, targetStageLine) : null
+  const shownTargetZ = stageLabel
     ? { west: previewTargetZ, center: previewTargetZ, east: previewTargetZ }
-    : !fixedStage && historical ? historical.targetZ : { west: null, center: null, east: null }
+    : { west: null, center: null, east: null }
   const shownTargetXY = stage && globalTargetsReady ? globalTargets : { west: { x: null, y: null }, center: { x: null, y: null }, east: { x: null, y: null } }
-  const stageLabel = stage?.name || (!fixedStage && historical ? historical.stageName : "")
   const segmentLabel = nodeLabels[activeIndex] || activeId
   const castingApprovalActive = activeCastingApproval(
     castingApprovalsFor(approved.castingApproval, approved.projectId, packageName, packed.key, activeId),
@@ -487,7 +487,7 @@ export function SurveySubmissionPanel({
                   <div className="span"><span>Casting Approval Date</span><strong>{castingApprovalDate}</strong></div>
                 </div>
                 {!stage ? <p className="note survey-warning">{NO_STAGE}</p> : null}
-                {stage && !lineReady ? <p className="note survey-warning">No approved control line is available for this node at {stage.name}.</p> : null}
+                {stageLabel && targetStageLine == null ? <p className="note survey-warning">No approved control line is available for this node at {stageLabel}.</p> : null}
                 {stage && historical && historical.stageName !== stage.name ? <p className="note">Last submitted stage: {historical.stageName}</p> : null}
                 <div className="survey-girder-wrap">
                   <BoxGirderSurveyDiagram segment={segmentLabel} />

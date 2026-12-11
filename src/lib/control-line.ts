@@ -4,9 +4,16 @@ export type CamberNode = {
   camber: number | null
 }
 
+/** Survey stage chosen for one segment on the Control Line table. */
+export type SurveyStageChoice = {
+  id: string
+  stage: string
+}
+
 /** Approved or draft camber for one BCM. Control-line numbers are not stored. */
 export type ControlLineGroup = {
   nodes: CamberNode[]
+  surveyStages?: SurveyStageChoice[]
 }
 
 export type ControlLineState = {
@@ -120,6 +127,7 @@ export function buildControlLineTable(input: {
     elevations: input.elevations,
     nodeNumbers: input.nodeNumbers,
     cambers,
+    surveyStages: input.ids.map((id) => surveyStageForNode(input.draftGroup ? input.draftGroup : input.approvedGroup, id)),
     stages,
     approvalMessage: camberApprovalMessage(input.approvedGroup),
     review: source.review,
@@ -142,9 +150,38 @@ export function normalizeControlLine(saved: unknown): ControlLineState {
         }
       })
       .filter((node): node is CamberNode => Boolean(node))
-    byGroup[key] = { nodes }
+    const surveyStages = surveyStageChoices(value)
+    byGroup[key] = surveyStages.length ? { nodes, surveyStages } : { nodes }
   }
   return { group: Number(raw.group) || 0, byGroup }
+}
+
+export function surveyStageChoices(group: ControlLineGroup | undefined): SurveyStageChoice[] {
+  const seen = new Set<string>()
+  const choices: SurveyStageChoice[] = []
+  for (const item of group?.surveyStages || []) {
+    const id = String(item?.id || "").trim()
+    const stage = String(item?.stage || "").trim()
+    if (!id || !stage || seen.has(id)) continue
+    seen.add(id)
+    choices.push({ id, stage })
+  }
+  return choices
+}
+
+/** Stage assigned on Control Line for this segment node inside the current project and package. */
+export function surveyStageForNode(group: ControlLineGroup | undefined, nodeId: string) {
+  const id = String(nodeId || "").trim()
+  if (!id) return ""
+  return surveyStageChoices(group).find((item) => item.id === id)?.stage || ""
+}
+
+function sameSurveyStages(a: ControlLineGroup | undefined, b: ControlLineGroup | undefined) {
+  const left = surveyStageChoices(a)
+  const right = surveyStageChoices(b)
+  if (left.length !== right.length) return false
+  const byId = new Map(right.map((item) => [item.id, item.stage]))
+  return left.every((item) => byId.get(item.id) === item.stage)
 }
 
 export function controlLineGroupsEqual(a: ControlLineGroup | undefined, b: ControlLineGroup | undefined) {
@@ -154,7 +191,7 @@ export function controlLineGroupsEqual(a: ControlLineGroup | undefined, b: Contr
   for (let i = 0; i < left.length; i++) {
     if (left[i].id !== right[i].id || left[i].camber !== right[i].camber) return false
   }
-  return true
+  return sameSurveyStages(a, b)
 }
 
 export function controlLineChanged(draft: ControlLineState | undefined, approved: ControlLineState | undefined) {
@@ -184,10 +221,40 @@ export function withControlLineGroup<T extends { controlLine: ControlLineState }
       group: groupIndex,
       byGroup: {
         ...(state.controlLine?.byGroup || {}),
-        [bcmKey]: { nodes },
+        [bcmKey]: groupWithSurveyStages(nodes, previous),
       },
     },
   }
+}
+
+export function withControlLineSurveyStage<T extends { controlLine: ControlLineState }>(
+  state: T,
+  bcmKey: string,
+  groupIndex: number,
+  ids: string[],
+  column: number,
+  stageName: string,
+): T {
+  const previous = state.controlLine?.byGroup?.[bcmKey]
+  const id = String(ids[column] || "").trim()
+  const stage = String(stageName || "").trim()
+  const choices = surveyStageChoices(previous).filter((item) => item.id !== id)
+  if (id && stage) choices.push({ id, stage })
+  return {
+    ...state,
+    controlLine: {
+      group: groupIndex,
+      byGroup: {
+        ...(state.controlLine?.byGroup || {}),
+        [bcmKey]: choices.length ? { nodes: previous?.nodes || [], surveyStages: choices } : { nodes: previous?.nodes || [] },
+      },
+    },
+  }
+}
+
+function groupWithSurveyStages(nodes: CamberNode[], previous: ControlLineGroup | undefined): ControlLineGroup {
+  const surveyStages = surveyStageChoices(previous)
+  return surveyStages.length ? { nodes, surveyStages } : { nodes }
 }
 
 export function applyControlLineState(draft: ControlLineState | undefined, approved: ControlLineState | undefined) {
@@ -203,15 +270,19 @@ export function applyControlLineState(draft: ControlLineState | undefined, appro
   if (messages.length) return { ok: false as const, controlLine: saved, messages }
   const byGroup: Record<string, ControlLineGroup> = {}
   for (const [key, group] of Object.entries(saved.byGroup)) {
-    byGroup[key] = { nodes: group.nodes.map((node) => ({ id: node.id, camber: node.camber })) }
+    byGroup[key] = groupWithSurveyStages(
+      group.nodes.map((node) => ({ id: node.id, camber: node.camber })),
+      group,
+    )
   }
   for (const [key, group] of Object.entries(source.byGroup)) {
-    byGroup[key] = {
-      nodes: group.nodes.map((node) => ({
+    byGroup[key] = groupWithSurveyStages(
+      group.nodes.map((node) => ({
         id: String(node.id || "").trim(),
         camber: node.camber == null || !Number.isFinite(node.camber) ? null : node.camber,
       })),
-    }
+      group,
+    )
   }
   return { ok: true as const, messages: [] as string[], controlLine: { group: Number(source.group) || 0, byGroup } }
 }

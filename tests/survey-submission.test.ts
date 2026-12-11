@@ -20,6 +20,7 @@ import {
   surveyCancellationAuthorized,
   surveyTargetGlobalReady,
   surveyTargetGlobalXY,
+  targetStageControlLineMm,
   writeSurveyDraft,
   type SurveyState,
 } from "../src/lib/survey-submission"
@@ -653,4 +654,18 @@ test("duplicate survey records keep the latest submission timestamp and report a
   assert.equal(missing.review.length, 1)
   assert.match(missing.review[0].reason, /missing a submission timestamp/)
   assert.equal(missing.surveys.byGroup["P684::P687"].nodes["bcm#0"].history.length, 1)
+})
+
+test("target Z uses the Target Stage control line and the same camber-free base", () => {
+  const stages = [
+    { name: "CS102_PierTable_Prestress", controlLineMm: 4 },
+    { name: "CS4000_10000day", controlLineMm: -6 },
+  ]
+  const base = 30.2757
+  const line = targetStageControlLineMm(stages, "CS4000_10000day")
+  assert.equal(line, -6)
+  assert.equal(targetElevationM(base, line), base + -6 / 1000)
+  assert.equal(targetStageControlLineMm(stages, "CS102_PierTable_Prestress"), 4)
+  assert.equal(targetStageControlLineMm(stages, ""), null)
+  assert.equal(targetStageControlLineMm([{ name: "CS4000_10000day", controlLineMm: null }], "CS4000_10000day"), null)
 })

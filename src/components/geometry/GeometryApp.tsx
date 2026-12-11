@@ -45,7 +45,7 @@ import {
   methodBDeflectionReference,
   setDeflectionGroup,
 } from "@/lib/construction-deflection"
-import { buildControlLineTable, controlLineChanged, controlLineGroupsEqual } from "@/lib/control-line"
+import { buildControlLineTable, controlLineChanged, controlLineGroupsEqual, withControlLineSurveyStage } from "@/lib/control-line"
 import {
   downloadSegmentPlan,
   segmentPlanDxf,
@@ -1838,8 +1838,12 @@ export function GeometryApp() {
                 cambers={controlTable.cambers}
                 nodeNumbers={controlTable.nodeNumbers}
                 stages={controlTable.stages}
+                surveyStages={controlTable.surveyStages}
                 onCamber={(cambers) =>
                   change(withControlLineGroup(state, controlReference.bcmKey, controlGroupIndex, controlReference.ids, cambers))
+                }
+                onSurveyStage={(column, stage) =>
+                  change(withControlLineSurveyStage(state, controlReference.bcmKey, controlGroupIndex, controlReference.ids, column, stage))
                 }
               />
             ) : (

@@ -19,7 +19,9 @@ import {
   pasteCamberRow,
   reconcileCamber,
   stageControlLine,
+  surveyStageForNode,
   withControlLineGroup,
+  withControlLineSurveyStage,
 } from "../src/lib/control-line"
 import { applyControlLine, applyProject, applySaved, applySegment, approvedPayload, freshState, picture, type AppState, type SegmentRow } from "../src/lib/model"
 
@@ -264,4 +266,19 @@ test("I blank deflections stay blank and missing camber is identified", () => {
   assert.equal(kept.preserved[0].id, "removed-node")
   assert.equal(kept.preserved[0].camber, 6)
   assert.match(kept.review, /removed-node/)
+})
+
+test("J survey stage selection is stored per segment and survives a camber edit", () => {
+  const base = approvedFromFixture()
+  const reference = methodBDeflectionReference(base, 0)
+  const selected = withControlLineSurveyStage(base, reference.bcmKey, 0, reference.ids, 1, "CS102_PierTable_Prestress")
+  assert.equal(surveyStageForNode(selected.controlLine.byGroup[reference.bcmKey], reference.ids[1]), "CS102_PierTable_Prestress")
+  assert.equal(surveyStageForNode(selected.controlLine.byGroup[reference.bcmKey], reference.ids[0]), "")
+  const edited = withControlLineGroup(selected, reference.bcmKey, 0, reference.ids, reference.ids.map(() => 3))
+  assert.equal(surveyStageForNode(edited.controlLine.byGroup[reference.bcmKey], reference.ids[1]), "CS102_PierTable_Prestress")
+  const applied = applyControlLine(edited, base)
+  assert.equal(applied.ok, true)
+  assert.equal(surveyStageForNode(applied.state.controlLine.byGroup[reference.bcmKey], reference.ids[1]), "CS102_PierTable_Prestress")
+  const cleared = withControlLineSurveyStage(applied.state, reference.bcmKey, 0, reference.ids, 1, "")
+  assert.equal(surveyStageForNode(cleared.controlLine.byGroup[reference.bcmKey], reference.ids[1]), "")
 })

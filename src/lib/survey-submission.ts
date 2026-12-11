@@ -33,6 +33,18 @@ export function surveyTargetGlobalXY(node: SettingOutNode | undefined) {
   return { west: from("west"), center: from("center"), east: from("east") }
 }
 
+/** Control-line millimetres for the Target Stage box, taken from that stage's Control Line row. */
+export function targetStageControlLineMm(
+  stages: { name: string; controlLineMm: number | null }[],
+  stageName: string,
+): number | null {
+  const name = String(stageName || "").trim()
+  if (!name) return null
+  const row = stages.find((stage) => stage.name === name)
+  if (!row || row.controlLineMm == null || !Number.isFinite(row.controlLineMm)) return null
+  return row.controlLineMm
+}
+
 export function surveyTargetGlobalReady(node: SettingOutNode | undefined) {
   const targets = surveyTargetGlobalXY(node)
   return SURVEY_SIDES.every((side) => targets[side].x != null && targets[side].y != null)

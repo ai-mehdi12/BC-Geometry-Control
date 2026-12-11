@@ -14,15 +14,16 @@ type Props = {
   cambers: (number | null)[]
   nodeNumbers: (number | null)[]
   stages: { name: string; controlLines: (number | null)[] }[]
+  surveyStages: string[]
   onCamber: (cambers: (number | null)[]) => void
+  onSurveyStage: (column: number, stage: string) => void
 }
 
-export function ControlLineTable({ readOnly = false, labels, ids, localX, elevations, cambers, nodeNumbers, stages, onCamber }: Props) {
+export function ControlLineTable({ readOnly = false, labels, ids, localX, elevations, cambers, nodeNumbers, stages, surveyStages, onCamber, onSurveyStage }: Props) {
   const tableRef = useRef<HTMLTableElement>(null)
   const [focus, setFocus] = useState<number | null>(null)
   const [rangeEnd, setRangeEnd] = useState<number | null>(null)
   const [draftText, setDraftText] = useState<Record<number, string>>({})
-  const [surveyStageByNode, setSurveyStageByNode] = useState<Record<string, string>>({})
   const columnCount = labels.length
   const stageNames = stages.map((stage) => stage.name.trim() || "Stage")
 
@@ -114,7 +115,8 @@ export function ControlLineTable({ readOnly = false, labels, ids, localX, elevat
               <th className="name sticky-col">Survey Stage selection</th>
               {labels.map((label, index) => {
                 const nodeId = ids[index] || label
-                const selected = stageNames.includes(surveyStageByNode[nodeId] || "") ? surveyStageByNode[nodeId] : ""
+                const saved = surveyStages[index] || ""
+                const selected = stageNames.includes(saved) ? saved : ""
                 return (
                   <td key={`${nodeId}-survey-stage`}>
                     <select
@@ -123,10 +125,7 @@ export function ControlLineTable({ readOnly = false, labels, ids, localX, elevat
                       title={selected || "Select stage"}
                       value={selected}
                       disabled={readOnly || stageNames.length === 0}
-                      onChange={(event) => {
-                        const value = event.target.value
-                        setSurveyStageByNode((prev) => ({ ...prev, [nodeId]: value }))
-                      }}
+                      onChange={(event) => onSurveyStage(index, event.target.value)}
                     >
                       <option value="">{stageNames.length ? "Select stage" : "No stages"}</option>
                       {stageNames.map((name, stageIndex) => (
@@ -238,7 +237,7 @@ export function ControlLineTable({ readOnly = false, labels, ids, localX, elevat
         </table>
       </div>
       <p className="note">
-        Camber is in millimeters and is the only numeric row you can edit. Survey Stage selection is chosen per segment on this table only. Control Line = Deflection + Camber. Paste a tab-separated camber row from Excel. Blank camber cells stay blank. X, elevation, node numbers, and control lines are read-only.
+        Camber is in millimeters and is the only numeric row you can edit. Survey Stage selection is the Target Stage shown for that segment on Cast &amp; Survey. Apply saves it. Control Line = Deflection + Camber. Paste a tab-separated camber row from Excel. Blank camber cells stay blank. X, elevation, node numbers, and control lines are read-only.
       </p>
     </div>
   )
