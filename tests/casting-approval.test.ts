@@ -8,6 +8,7 @@ import {
   authorizeCastingCancellation,
   cancelCastingApproval,
   castingApprovalGate,
+  lostActiveCastingApprovals,
   castingApprovalsFor,
   defaultCastingApprovals,
   formTravellerChangeBlocked,
@@ -606,4 +607,27 @@ test("the form setting sheet export uses the approved snapshot and refuses a can
   }), null)
   assert.equal(formSettingSheetPdf({ approval: null, segmentLabel: "P3-S00", stationX: 160 }), null)
   assert.equal(NO_APPROVED_FORM_SETTING_SHEET, "No valid approved Form Setting Sheet is available for this segment.")
+})
+
+test("cancelling casting approval is the approval that drops out of the active list", () => {
+  const first = approve(savedRecord())
+  assert.equal(first.ok, true)
+  if (!first.ok) return
+  const cancelled = cancelCastingApproval({
+    state: first.state,
+    projectId: "VIA06",
+    packageName: "P684_P687",
+    bcmKey: "P684::P687",
+    nextNodeId: "m01",
+    reason: "Revise the setting",
+    actor: { userId: null },
+    cancelledAt: "2026-11-19T04:00:00.000Z",
+  })
+  assert.equal(cancelled.ok, true)
+  if (!cancelled.ok) return
+  const lost = lostActiveCastingApprovals(first.state, cancelled.state)
+  assert.equal(lost.length, 1)
+  assert.equal(lost[0]?.nextNodeId, "m01")
+  assert.equal(lost[0]?.bcmKey, "P684::P687")
+  assert.equal(lostActiveCastingApprovals(cancelled.state, cancelled.state).length, 0)
 })

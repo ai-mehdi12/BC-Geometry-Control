@@ -40,7 +40,7 @@ import { useAuth } from "@/components/auth/AuthProvider"
 import { guardExport } from "@/lib/auth/export-guard"
 import { fmt, picture, readNumber, type AppState } from "@/lib/model"
 import { approvedAdjustmentMm, approvedCamberByNode, buildSettingOutTable, type SettingOutNode } from "@/lib/setting-out"
-import { chosenErectionRecords, erectionRecords, latestNodeErectionRecord, surveyGlobalFromSnapshot, surveySnapshotForRecord, surveyTargetGlobalXY } from "@/lib/survey-submission"
+import { chosenErectionRecords, erectionRecords, latestNodeErectionRecord, normalizeSurveys, surveyGlobalFromSnapshot, surveySnapshotForRecord, surveyTargetGlobalXY } from "@/lib/survey-submission"
 import { SavedProjectFields, type ProjectSelection } from "./SavedProjectFields"
 
 const SIDES = ["west", "center", "east"] as const
@@ -451,6 +451,7 @@ export function FormTravellerPanel({
   }
   const confirmCancel = async () => {
     if (approvalBusy.current || !activeApproval) return
+    const hadSubmittedSurvey = Boolean(normalizeSurveys(state.surveys).byGroup[packed.key]?.nodes[nextId]?.approved)
     const outcome = cancelCastingApproval({
       state: state.castingApproval,
       projectId: approved.projectId,
@@ -489,7 +490,9 @@ export function FormTravellerPanel({
     })
     setDialog("")
     setReason("")
-    setMessage("Casting approval cancelled. Apply the revised setting before approving again.")
+    setMessage(hadSubmittedSurvey
+      ? "Casting approval cancelled. The submitted survey for this joint was cancelled. Apply the revised setting before approving again."
+      : "Casting approval cancelled. Apply the revised setting before approving again.")
   }
   const exportPdf = async () => {
     if (!activeApproval || approvalBusy.current || !canExport("ft-casting-pdf")) return

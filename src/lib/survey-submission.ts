@@ -479,7 +479,7 @@ export function surveyCancellationAuthorized(
 
 /**
  * Removes the active submitted survey for one segment node.
- * The last measurement values return to an editable draft; F/T casting approval is unchanged.
+ * The last measurement values return to an editable draft. The submitted record is not kept for a later approval.
  */
 export function cancelNodeSurvey(input: {
   surveys: SurveyState | undefined
@@ -523,6 +523,26 @@ export function cancelNodeSurvey(input: {
       },
     },
   }
+}
+
+/** Cancel the submitted survey for each joint whose casting approval was just cancelled. Joints with no survey are left unchanged. */
+export function cancelSurveysForNodes(
+  surveys: SurveyState | undefined,
+  nodes: { bcmKey: string; nodeId: string; nodeLabel?: string }[],
+  role?: UserRole | null,
+): SurveyState {
+  let current = normalizeSurveys(surveys)
+  for (const node of nodes) {
+    const cancelled = cancelNodeSurvey({
+      surveys: current,
+      bcmKey: node.bcmKey,
+      nodeId: node.nodeId,
+      nodeLabel: node.nodeLabel,
+      role,
+    })
+    if (cancelled.ok) current = cancelled.surveys
+  }
+  return current
 }
 
 export function submitNodeSurvey(input: {

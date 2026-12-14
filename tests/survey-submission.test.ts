@@ -5,6 +5,7 @@ import { SURVEY_TAB_LABELS } from "../src/lib/navigation"
 import type { SettingOutTable } from "../src/lib/setting-out"
 import {
   cancelNodeSurvey,
+  cancelSurveysForNodes,
   chosenErectionRecords,
   displayedSurvey,
   editorDraft,
@@ -232,6 +233,32 @@ test("cancelling a submitted survey restores Ready and removes erection records"
   assert.equal(again.surveys.byGroup["P2::P3"].nodes["bcm#0"].history.length, 0)
   assert.equal(again.surveys.byGroup["P2::P3"].nodes["bcm#0"].approved?.controlLineMm, 12)
   assert.equal(erectionRecords(again.surveys, "P2::P3").length, 1)
+})
+
+test("a cancelled casting approval clears the submitted survey and a later approval stays Ready", () => {
+  const first = submitNodeSurvey({
+    surveys: writeSurveyDraft({ group: 0, byGroup: {} }, "P2::P3", "bcm#0", draftFor("3", 25)),
+    bcmKey: "P2::P3",
+    nodeId: "bcm#0",
+    nodeLabel: "P2-M00",
+    stageName: "After Prestressing",
+    controlLineMm: 10,
+    settingOutZ: { center: 25, east: 25, west: 25 },
+    settingOutY: { center: 0, east: 4, west: -4 },
+    submittedAt: "2026-11-17T00:00:00.000Z",
+    role: "SUPERVISOR",
+  })
+  assert.equal(first.ok, true)
+  if (!first.ok) return
+  const cleared = cancelSurveysForNodes(first.surveys, [{ bcmKey: "P2::P3", nodeId: "bcm#0", nodeLabel: "P2-M00" }], "SUPERVISOR")
+  const node = cleared.byGroup["P2::P3"].nodes["bcm#0"]
+  assert.equal(node.approved, null)
+  assert.equal(node.history.length, 0)
+  assert.equal(segmentSurveyStatus(node, false), "Not Cast")
+  assert.equal(segmentSurveyStatus(node, true), "Ready")
+  assert.equal(erectionRecords(cleared, "P2::P3").length, 0)
+  const untouched = cancelSurveysForNodes(cleared, [{ bcmKey: "P2::P3", nodeId: "bcm#0" }], "SUPERVISOR")
+  assert.equal(untouched.byGroup["P2::P3"].nodes["bcm#0"].approved, null)
 })
 
 test("a second submission does not replace the submitted survey record", () => {

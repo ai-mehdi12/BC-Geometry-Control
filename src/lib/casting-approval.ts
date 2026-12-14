@@ -225,6 +225,22 @@ export function activeCastingApproval(records: CastingApproval[]) {
   return active.length ? active[active.length - 1] : null
 }
 
+/** Approvals that were active before and are not active after. Cancelling one does not restore its survey. */
+export function lostActiveCastingApprovals(
+  before: CastingApprovalState | null | undefined,
+  after: CastingApprovalState | null | undefined,
+) {
+  const previous = normalizeCastingApprovals(before)
+  const next = normalizeCastingApprovals(after)
+  const lost: CastingApproval[] = []
+  for (const [key, records] of Object.entries(previous.byScope)) {
+    const active = activeCastingApproval(records)
+    if (!active) continue
+    if (!activeCastingApproval(next.byScope[key] || [])) lost.push(active)
+  }
+  return lost
+}
+
 export function latestCastingApproval(records: CastingApproval[]) {
   return records.length ? records[records.length - 1] : null
 }

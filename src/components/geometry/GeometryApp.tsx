@@ -60,9 +60,9 @@ import { ControlLineTable } from "./ControlLineTable"
 import { CASTING_TAB_LABELS, MAIN_MENU_LABELS, PREPARATION_TAB_LABELS, SURVEY_TAB_LABELS } from "@/lib/navigation"
 import { navigationAfterTransition, navAuthTransition } from "@/lib/auth-home-navigation"
 import { readNavigationState, writeNavigationState } from "@/lib/navigation-persistence"
-import { surveyChanged, type SurveyState } from "@/lib/survey-submission"
+import { cancelSurveysForNodes, surveyChanged, type SurveyState } from "@/lib/survey-submission"
 import { formTravellerChanged, type FtState } from "@/lib/form-traveller"
-import { formTravellerChangeBlocked, type CastingApprovalState } from "@/lib/casting-approval"
+import { formTravellerChangeBlocked, lostActiveCastingApprovals, type CastingApprovalState } from "@/lib/casting-approval"
 import { settingOutChanged } from "@/lib/setting-out"
 import { bcmLabelsFor, packagesFor, projectNames, scopeNotice } from "@/lib/project-scope"
 import { ProjectBar, type ProjectCatalogItem } from "./ProjectBar"
@@ -799,7 +799,15 @@ export function GeometryApp() {
     const draft = stateRef.current
     const stored = approvedRef.current
     if (!draft || !stored) return { ok: false as const, message: "The casting approval could not be saved.", state: null }
-    const approvedNext = { ...stored, castingApproval }
+    const lostApprovals = lostActiveCastingApprovals(stored.castingApproval, castingApproval)
+    const cancelledNodes = lostApprovals.map((approval) => ({
+      bcmKey: approval.bcmKey,
+      nodeId: approval.nextNodeId,
+      nodeLabel: approval.nextLabel,
+    }))
+    const surveys = cancelSurveysForNodes(stored.surveys, cancelledNodes, auth.user?.role ?? null)
+    const draftSurveys = cancelSurveysForNodes(draft.surveys, cancelledNodes, auth.user?.role ?? null)
+    const approvedNext = { ...stored, castingApproval, surveys }
     const published = await publishApproved(approvedNext)
     if (!published.ok) return { ok: false as const, message: published.message, state: null }
     savedAtRef.current = published.savedAt
@@ -808,7 +816,7 @@ export function GeometryApp() {
     setApproved(saved)
     const current = stateRef.current
     if (!current) return { ok: false as const, message: "The casting approval could not be saved.", state: null }
-    const draftNext = { ...current, castingApproval }
+    const draftNext = { ...current, castingApproval, surveys: draftSurveys }
     stateRef.current = draftNext
     setState(structuredClone(draftNext))
     persist(saved)
