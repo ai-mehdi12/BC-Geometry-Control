@@ -2,7 +2,7 @@
 
 import { useState } from "react"
 import { createPortal } from "react-dom"
-import { activeCastingApproval, approvedSurveyStage, castingApprovalsFor } from "@/lib/casting-approval"
+import { activeCastingApproval, castingApprovalsFor } from "@/lib/casting-approval"
 import { deflectionGroupForState, methodBDeflectionReference, parseClipboardGrid } from "@/lib/construction-deflection"
 import { controlLayoutForGroup } from "@/lib/control-layout"
 import { buildControlLineTable, surveyStageForNode } from "@/lib/control-line"
@@ -154,10 +154,9 @@ export function SurveySubmissionPanel({
   const projectName = approved.info.projectName || ""
   const packageName = approved.info.packageName || ""
   const stored = normalizeSurveys(state.surveys).byGroup[packed.key]
-  const stageCatalog = control.stages.map((stage, index) => ({ id: String(index), name: String(stage.name || "").trim() }))
   const statusOf = (nodeId: string, bcmKey = packed.key, nodeRecord = stored?.nodes[nodeId]) => {
     const approval = activeCastingApproval(castingApprovalsFor(approved.castingApproval, approved.projectId, packageName, bcmKey, nodeId))
-    return segmentSurveyStatus(nodeRecord, Boolean(approvedSurveyStage(approval, stageCatalog)))
+    return segmentSurveyStatus(nodeRecord, Boolean(approval))
   }
   const requestedId = ids.includes(stored?.selectedId || "") ? stored?.selectedId || "" : ""
   const requestedLocked = Boolean(requestedId) && statusOf(requestedId) === "Not Cast"
@@ -172,20 +171,19 @@ export function SurveySubmissionPanel({
     controlLineMm: activeIndex >= 0 ? stage.controlLines[activeIndex] ?? null : null,
   }))
   const casting = activeCastingApproval(castingApprovalsFor(state.castingApproval, approved.projectId, approved.info.packageName || "", packed.key, activeId))
-  const fixedStage = approvedSurveyStage(casting, stages)
   const historical = record?.approved || null
-  const stage = fixedStage ? stages.find((item) => item.id === fixedStage.stageId) || null : null
   const settingNode = settingOut.nodes.find((node) => node.id === activeId)
   const baseElevation = activeIndex >= 0 ? adjustedElevation(packed.layout.joints[activeIndex]?.z, adjustmentMm) : null
   const globalTargets = surveyTargetGlobalXY(settingNode)
   const globalTargetsReady = surveyTargetGlobalReady(settingNode)
   const stageLabel = surveyStageForNode(state.controlLine?.byGroup?.[packed.key], activeId)
+  const controlStage = stageLabel ? stages.find((item) => item.name === stageLabel) || null : null
   const targetStageLine = targetStageControlLineMm(stages, stageLabel)
   const previewTargetZ = targetStageLine != null ? targetElevationM(baseElevation, targetStageLine) : null
   const shownTargetZ = stageLabel
     ? { west: previewTargetZ, center: previewTargetZ, east: previewTargetZ }
     : { west: null, center: null, east: null }
-  const shownTargetXY = stage && globalTargetsReady ? globalTargets : { west: { x: null, y: null }, center: { x: null, y: null }, east: { x: null, y: null } }
+  const shownTargetXY = globalTargetsReady ? globalTargets : { west: { x: null, y: null }, center: { x: null, y: null }, east: { x: null, y: null } }
   const segmentLabel = nodeLabels[activeIndex] || activeId
   const castingApprovalActive = activeCastingApproval(
     castingApprovalsFor(approved.castingApproval, approved.projectId, packageName, packed.key, activeId),
@@ -194,7 +192,6 @@ export function SurveySubmissionPanel({
     ? formatCastingApprovalDateDisplay(castingApprovalActive.approvedAt) || "Not Approved"
     : "Not Approved"
   const pier = formSettingPierName(segmentLabel) || formSettingPierHeading(segmentLabel)
-  const NO_STAGE = "No approved survey stage is available for this joint. Please complete F/T Setting Target approval first."
   const saveDraft = (next: SurveyDraft) => {
     if (!activeId || submitted) return
     setPhase("idle")
@@ -226,21 +223,26 @@ export function SurveySubmissionPanel({
       setMessage(activeId ? NOT_CAST_MESSAGE : "Select a segment node.")
       return
     }
-    if (!fixedStage || !stage || stage.controlLineMm == null) {
+    if (!stageLabel || !controlStage) {
       setPhase("error")
-      setMessage(NO_STAGE)
+      setMessage("Select the Survey Stage for this segment on Control Line.")
+      return
+    }
+    if (targetStageLine == null) {
+      setPhase("error")
+      setMessage(`No approved control line is available for this node at ${stageLabel}.`)
       return
     }
     setPhase("submitting")
     setMessage("")
     const result = submitNodeSurvey({
-      surveys: writeSurveyDraft(state.surveys, packed.key, activeId, { ...draft, stageId: fixedStage.stageId }),
+      surveys: writeSurveyDraft(state.surveys, packed.key, activeId, { ...draft, stageId: controlStage.id }),
       bcmKey: packed.key,
       nodeId: activeId,
       nodeLabel: segmentLabel,
-      stageName: fixedStage.stageName,
-      castingApprovalId: fixedStage.approvalId,
-      controlLineMm: stage.controlLineMm,
+      stageName: stageLabel,
+      castingApprovalId: casting?.id || "",
+      controlLineMm: targetStageLine,
       baseElevation,
       projectId: approved.projectId,
       packageName,
@@ -486,9 +488,9 @@ export function SurveySubmissionPanel({
                   <label className="span" htmlFor="sv-stage"><span>Target Stage</span><input id="sv-stage" readOnly title={stageLabel} value={stageLabel} /></label>
                   <div className="span"><span>Casting Approval Date</span><strong>{castingApprovalDate}</strong></div>
                 </div>
-                {!stage ? <p className="note survey-warning">{NO_STAGE}</p> : null}
+                {!stageLabel ? <p className="note survey-warning">Select the Survey Stage for this segment on Control Line.</p> : null}
                 {stageLabel && targetStageLine == null ? <p className="note survey-warning">No approved control line is available for this node at {stageLabel}.</p> : null}
-                {stage && historical && historical.stageName !== stage.name ? <p className="note">Last submitted stage: {historical.stageName}</p> : null}
+                {stageLabel && historical && historical.stageName !== stageLabel ? <p className="note">Last submitted stage: {historical.stageName}</p> : null}
                 <div className="survey-girder-wrap">
                   <BoxGirderSurveyDiagram segment={segmentLabel} />
                 </div>
@@ -632,7 +634,7 @@ export function SurveySubmissionPanel({
                         <button
                           type="button"
                           className={submitted ? "survey-submit submitted" : "survey-submit"}
-                          disabled={submitted || phase === "submitting" || cancelPhase === "cancelling" || !stage || targetStageLine == null || previewTargetZ == null || !globalTargetsReady}
+                          disabled={submitted || phase === "submitting" || cancelPhase === "cancelling" || !stageLabel || targetStageLine == null || previewTargetZ == null || !globalTargetsReady}
                           onClick={() => { void submit() }}
                         >
                           {submitted ? null : <SendIcon />}

@@ -414,7 +414,7 @@ export function approveFormTraveller(input: {
   const label = String(input.nextLabel || "").trim() || nextNodeId
   if (!nextNodeId) return { ok: false, message: "Select the next segment joint." }
   if (!selfReferenced) {
-    if (!existingNodeId) return { ok: false, message: `Select the existing segment joint for ${label}.` }
+    if (!existingNodeId) return { ok: false, message: `No existing segment joint is available for ${label}.` }
     if (existingNodeId === nextNodeId) return { ok: false, message: "The existing joint and the next joint must be different nodes." }
     if (!String(input.surveyRecordId || "").trim()) {
       return { ok: false, message: "No submitted survey record is available for the existing segment joint." }

@@ -243,9 +243,6 @@ function sideLabel(side: (typeof SIDES)[number]) {
 }
 
 function savedValueMessage(record: FtRecord) {
-  if (!String(record.surveyStageId || "").trim() || !String(record.surveyStageName || "").trim()) {
-    return "Select a survey stage for the next joint and apply it before approval."
-  }
   for (const side of SIDES) {
     if (record.siteZ[side] == null) return `Site Adjustment Z for ${sideLabel(side)} is required before approval.`
     if (record.siteY[side] == null) return `Site Adjustment Y for ${sideLabel(side)} is required before approval.`

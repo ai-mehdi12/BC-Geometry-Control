@@ -11,7 +11,7 @@ import {
   latestCastingApproval,
   type CastingApprovalState,
 } from "@/lib/casting-approval"
-import { deflectionGroupForState, methodBDeflectionReference } from "@/lib/construction-deflection"
+import { methodBDeflectionReference } from "@/lib/construction-deflection"
 import { controlLayoutForGroup } from "@/lib/control-layout"
 import { buildErectionSheet, erectionErrorMm } from "@/lib/erection-sheet"
 import { formSettingSheetPdf, formTravellerImageDataUrl } from "@/lib/ft-casting-report"
@@ -27,7 +27,6 @@ import {
   ftDisplayTargetGlobalX,
   ftDisplayTargetGlobalY,
   ftSettingOutGlobal,
-  ftSurveyChoiceLabel,
   ftTargetTripleY,
   ftTargetTripleZ,
   normalizeFormTraveller,
@@ -41,7 +40,7 @@ import { useAuth } from "@/components/auth/AuthProvider"
 import { guardExport } from "@/lib/auth/export-guard"
 import { fmt, picture, readNumber, type AppState } from "@/lib/model"
 import { approvedAdjustmentMm, approvedCamberByNode, buildSettingOutTable, type SettingOutNode } from "@/lib/setting-out"
-import { chosenErectionRecords, erectionRecords, surveyGlobalFromSnapshot, surveySnapshotForRecord, surveyTargetGlobalXY } from "@/lib/survey-submission"
+import { chosenErectionRecords, erectionRecords, latestNodeErectionRecord, surveyGlobalFromSnapshot, surveySnapshotForRecord, surveyTargetGlobalXY } from "@/lib/survey-submission"
 import { SavedProjectFields, type ProjectSelection } from "./SavedProjectFields"
 
 const SIDES = ["west", "center", "east"] as const
@@ -234,15 +233,9 @@ export function FormTravellerPanel({
   const nodeState = group?.nodes[nextId]
   const saved = nodeState?.approved || null
   const draft = nodeState?.draft || null
-  const existingId = selfReferenced ? "" : draft?.existingNodeId || (!draft && saved?.existingNodeId) || predecessor.existingId || ""
-  const existingChoices = selfReferenced
-    ? []
-    : predecessor.ambiguous
-      ? sequence.filter((node) => predecessor.candidateIds.includes(node.id))
-      : sequence.filter((node) => node.id === existingId)
-  const records = selfReferenced ? [] : erectionRecords(approved.surveys, packed.key).filter((record) => record.nodeId === existingId)
-  const surveyId = selfReferenced ? "" : draft?.surveyRecordId || (!draft && saved?.surveyRecordId) || records[records.length - 1]?.recordId || ""
-  const survey = selfReferenced ? null : chosenErectionRecords(records, surveyId ? { [existingId]: surveyId } : {})[0] || null
+  const existingId = selfReferenced ? "" : predecessor.existingId || ""
+  const survey = selfReferenced || !existingId ? null : latestNodeErectionRecord(approved.surveys, packed.key, existingId)
+  const surveyId = survey?.recordId || ""
   const reference = methodBDeflectionReference(approved, groupIndex)
   const historyTable = buildSettingOutTable({
     labels: nodeLabels,
@@ -275,13 +268,6 @@ export function FormTravellerPanel({
   const setting = settingPair(nextSettingNode)
   const settingGlobal = ftSettingOutGlobal(nextSettingNode)
   const existingSettingNode = historyTable.nodes.find((node) => node.id === existingId)
-  const deflection = deflectionGroupForState(
-    { ...approved, constructionDeflection: { ...approved.constructionDeflection, group: groupIndex } },
-    reference.labels,
-    reference.ids,
-    reference.legacyFinalLabel,
-  )
-  const surveyStages = deflection.stages.map((stage, index) => ({ id: String(index), name: String(stage.name || "").trim() })).filter((stage) => stage.name)
   const corrections: FtDraft = draft || {
     existingNodeId: existingId,
     surveyRecordId: surveyId,
@@ -371,12 +357,6 @@ export function FormTravellerPanel({
   }
   const apply = async () => {
     if (phase === "saving" || locked) return
-    const chosenStage = surveyStages.find((stage) => stage.id === corrections.surveyStageId && stage.name === corrections.surveyStageName)
-    if (!chosenStage) {
-      setPhase("error")
-      setMessage("Select a survey stage for the next joint.")
-      return
-    }
     const result = approveFormTraveller({
       state: stored,
       projectId: approved.projectId,
@@ -387,8 +367,8 @@ export function FormTravellerPanel({
       existingNodeId: selfReferenced ? "" : existingId,
       surveyRecordId: selfReferenced ? "" : survey?.recordId || "",
       stageName: selfReferenced ? "" : survey?.stageName || history?.stageName || "",
-      surveyStageId: chosenStage.id,
-      surveyStageName: chosenStage.name,
+      surveyStageId: "",
+      surveyStageName: "",
       surveyedOn: selfReferenced ? "" : survey?.surveyedOn || history?.surveyedOn || "",
       selfReferenced,
       settingOutZ: setting.z,
@@ -558,49 +538,7 @@ export function FormTravellerPanel({
           <select className="view-nav" id="ft-next" value={nextId} onChange={(event) => replace(selectFormTravellerNode(stored, packed.key, event.target.value))}>
             {sequence.map((node) => <option key={node.id} value={node.id}>{node.label}</option>)}
           </select>
-          <label htmlFor="ft-survey-stage">Select Survey Stage for Joint [N+1]</label>
-          <select
-            id="ft-survey-stage"
-            value={locked ? activeApproval?.surveyStageId || "" : corrections.surveyStageId}
-            disabled={inputsLocked || !surveyStages.length}
-            onChange={(event) => {
-              const stage = surveyStages.find((item) => item.id === event.target.value)
-              writeDraft({ surveyStageId: stage?.id || "", surveyStageName: stage?.name || "" })
-            }}
-          >
-            <option value="">{surveyStages.length ? "Select a stage" : "No construction stages"}</option>
-            {surveyStages.map((stage) => <option key={stage.id} value={stage.id}>{stage.name}</option>)}
-            {locked && activeApproval?.surveyStageId && !surveyStages.some((stage) => stage.id === activeApproval.surveyStageId) ? (
-              <option value={activeApproval.surveyStageId}>{activeApproval.surveyStageName || activeApproval.surveyStageId}</option>
-            ) : null}
-          </select>
-          {selfReferenced ? (
-            <p className="note">Initial reference node — no preceding segment joint.</p>
-          ) : (
-            <>
-              <label htmlFor="ft-existing">Existing Segment Joint [N]</label>
-              <select
-                id="ft-existing"
-                value={existingId}
-                disabled={!predecessor.ambiguous || inputsLocked}
-                onChange={(event) => writeDraft({ existingNodeId: event.target.value, surveyRecordId: "" })}
-              >
-                {!existingId ? <option value="">Select the existing joint</option> : null}
-                {(existingChoices.length ? existingChoices : sequence.filter((node) => node.id !== nextId)).map((node) => (
-                  <option key={node.id} value={node.id}>{node.label}</option>
-                ))}
-              </select>
-              <label htmlFor="ft-stage">Selected Survey Record of Existing Joint [N]</label>
-              <select id="ft-stage" value={survey?.recordId || ""} disabled={!records.length || inputsLocked} onChange={(event) => writeDraft({ surveyRecordId: event.target.value })}>
-                {!records.length ? <option value="">No submitted survey</option> : null}
-                {records.map((record) => (
-                  <option key={record.recordId || record.stageId} value={record.recordId}>{ftSurveyChoiceLabel(record, records)}</option>
-                ))}
-              </select>
-              <label htmlFor="ft-date">Survey Date of selected [N] record</label>
-              <input id="ft-date" readOnly value={history?.surveyedOn || ""} />
-            </>
-          )}
+          {selfReferenced ? <p className="note">Initial reference node — no preceding segment joint.</p> : null}
           {showEngineeringActions ? (
             <>
               <button type="button" className="ft-apply" onClick={() => { void apply() }} disabled={phase === "saving" || Boolean(activeApproval)}>{phase === "saving" ? "Saving..." : "Apply"}</button>

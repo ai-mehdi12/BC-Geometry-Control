@@ -375,10 +375,11 @@ test("form setting adjustment PDF rows use item, unit, and center only", () => {
 })
 
 test("the approved survey stage is stored by id and survives cancellation", () => {
-  const blocked = approve(savedRecord({ surveyStageId: "", surveyStageName: "" }))
-  assert.equal(blocked.ok, false)
-  if (blocked.ok) return
-  assert.match(blocked.message, /survey stage/)
+  const open = approve(savedRecord({ surveyStageId: "", surveyStageName: "" }))
+  assert.equal(open.ok, true)
+  if (!open.ok) return
+  assert.equal(open.approval.surveyStageId, "")
+  assert.equal(open.approval.surveyStageName, "")
   const record = savedRecord()
   const first = approve(record)
   assert.equal(first.ok, true)

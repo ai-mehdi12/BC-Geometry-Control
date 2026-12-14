@@ -354,7 +354,7 @@ export function normalizeSurveys(saved: unknown): SurveyState {
   return reviewSurveyRecords(saved).surveys
 }
 
-/** Cast when a survey has been submitted. Ready only with an approved F/T stage and no survey. Otherwise Not Cast. */
+/** Cast when a survey has been submitted. Ready when the joint is approved for casting and no survey has been submitted. Otherwise Not Cast. */
 export function segmentSurveyStatus(record: NodeSurvey | undefined, castingApproved: boolean): SegmentSurveyStatus {
   if (record?.approved) return "Cast"
   if (castingApproved) return "Ready"
@@ -703,6 +703,31 @@ function toErectionRecord(nodeId: string, approved: SurveySnapshot): ErectionSur
       east: finite(approved.east.z),
     },
   }
+}
+
+/** The newest submitted survey for one joint. Equal or missing timestamps keep the last stored record. */
+export function latestNodeErectionRecord(
+  surveys: SurveyState | undefined,
+  bcmKey: string,
+  nodeId: string,
+): ErectionSurveyRecord | null {
+  const id = String(nodeId || "").trim()
+  if (!id) return null
+  const node = normalizeSurveys(surveys).byGroup[bcmKey]?.nodes[id]
+  if (!node) return null
+  const snapshots = [...node.history, ...(node.approved ? [node.approved] : [])]
+  if (!snapshots.length) return null
+  let best = snapshots[snapshots.length - 1]
+  let bestTime = Date.parse(best.submittedAt)
+  for (const item of snapshots) {
+    const time = Date.parse(item.submittedAt)
+    if (!Number.isFinite(time)) continue
+    if (!Number.isFinite(bestTime) || time >= bestTime) {
+      best = item
+      bestTime = time
+    }
+  }
+  return toErectionRecord(id, best)
 }
 
 /** The one saved survey for each node. A node still awaiting review keeps every unresolved record. Drafts stay off the sheet. */
