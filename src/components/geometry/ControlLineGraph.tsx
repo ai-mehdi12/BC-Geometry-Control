@@ -84,32 +84,30 @@ export function ControlLineGraph({
     if (top + 96 > size.height) top = clientY - frame.top - 96
     return { left: Math.max(8, left), top: Math.max(8, top) }
   }
+  const showStage = (index: number) => {
+    if (!stages.length) return
+    const next = (index + stages.length) % stages.length
+    setSelectedIndex(next)
+    setSelectedName(stages[next]?.name ?? "")
+    setHover(null)
+  }
+  const stageLabel = stages.length ? stages[model.stageIndex]?.name.trim() || "Stage" : "No stages"
 
   return (
     <div className="control-line-graph-pane">
       <div className="control-line-graph-bar">
-        <label htmlFor="ctrl-stage">Construction Stage</label>
-        <select
-          id="ctrl-stage"
-          value={model.stageIndex >= 0 ? String(model.stageIndex) : ""}
-          disabled={!stages.length}
-          onChange={(event) => {
-            const index = Number(event.target.value)
-            setSelectedIndex(index)
-            setSelectedName(stages[index]?.name ?? "")
-            setHover(null)
-          }}
-        >
-          {stages.length ? (
-            stages.map((stage, index) => (
-              <option key={`${stage.name}-${index}`} value={String(index)}>
-                {stage.name.trim() || "Stage"}
-              </option>
-            ))
-          ) : (
-            <option value="">No stages</option>
-          )}
-        </select>
+        <label id="ctrl-stage-label">Construction Stage</label>
+        <div className="control-line-stage-stepper">
+          <span className="control-line-stage-name" title={stageLabel}>{stageLabel}</span>
+          <div className="control-line-stage-arrows" role="group" aria-labelledby="ctrl-stage-label">
+            <button type="button" aria-label="Previous construction stage" disabled={stages.length < 2} onClick={() => showStage(model.stageIndex - 1)}>
+              <span aria-hidden="true" />
+            </button>
+            <button type="button" aria-label="Next construction stage" disabled={stages.length < 2} onClick={() => showStage(model.stageIndex + 1)}>
+              <span aria-hidden="true" />
+            </button>
+          </div>
+        </div>
         <button
           type="button"
           className={allStagesY ? "active" : undefined}

@@ -2010,10 +2010,21 @@ body {
   white-space: nowrap;
 }
 
-.control-line-graph-bar select {
+.control-line-stage-stepper {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
   flex: 1 1 12rem;
-  max-width: 22rem;
+  max-width: 28rem;
   min-width: 10rem;
+}
+
+.control-line-stage-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   border: 1px solid #17365d;
   border-radius: 4px;
   background: #fff;
@@ -2021,16 +2032,61 @@ body {
   padding: 6px 8px;
   font-size: 12px;
   font-weight: 600;
+  line-height: 16px;
 }
 
-.control-line-graph-bar select:disabled {
-  opacity: 0.65;
+.control-line-stage-arrows {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  width: 22px;
+  border: 1px solid #111;
+  border-radius: 2px;
+  overflow: hidden;
+  background: #fff;
+}
+
+.control-line-graph-bar .control-line-stage-arrows button {
+  flex: 1 1 14px;
+  width: 22px;
+  height: 14px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: #fff;
+  line-height: 0;
+}
+
+.control-line-graph-bar .control-line-stage-arrows button + button {
+  border-top: 1px solid #111;
+}
+
+.control-line-graph-bar .control-line-stage-arrows button span {
+  display: block;
+  width: 0;
+  height: 0;
+  margin: 0 auto;
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+}
+
+.control-line-graph-bar .control-line-stage-arrows button:first-child span {
+  border-bottom: 5px solid #111;
+}
+
+.control-line-graph-bar .control-line-stage-arrows button:last-child span {
+  border-top: 5px solid #111;
+}
+
+.control-line-graph-bar .control-line-stage-arrows button:disabled {
+  opacity: 0.4;
   cursor: default;
 }
 
-.control-line-graph-bar select:focus-visible {
-  outline: 2px solid #1967d2;
-  outline-offset: 1px;
+.control-line-graph-bar .control-line-stage-arrows button:disabled span {
+  border-bottom-color: #777;
+  border-top-color: #777;
 }
 
 .control-line-graph-bar button {
