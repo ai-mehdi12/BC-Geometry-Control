@@ -77,7 +77,7 @@ function drawChainage(doc: jsPDF, labels: string[], x: number, y: number, width:
     doc.setDrawColor(0)
     doc.setLineWidth(0.2)
     doc.line(nodeX, y, nodeX, y + height)
-    doc.setFillColor(0)
+    doc.setFillColor(0, 0, 0)
     doc.circle(nodeX, centerY, radius, "F")
     doc.setFont("helvetica", "normal")
     doc.setFontSize(fontSize)
