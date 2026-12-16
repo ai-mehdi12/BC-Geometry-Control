@@ -425,12 +425,20 @@ test("PDF and Excel reports carry the selected mode and numeric coordinates", as
   assert.equal(settingOutFileName("VIA06", "P684_P687", "P684", "P687", "global", "pdf"), "VIA06_P684_P687_P684_P687_Global_SettingOut.pdf")
   assert.equal(settingOutFileName("VIA06", "P684_P687", "P684", "P687", "local", "xlsx"), "VIA06_P684_P687_P684_P687_Local_SettingOut.xlsx")
   const pdf = Buffer.from(settingOutPdf(report)).toString("latin1")
-  assert.match(pdf, /Setting Out Coordinates/)
+  assert.match(pdf, /SETTING OUT COORDINATES/)
+  assert.match(pdf, /Pier Coordinates/)
+  assert.match(pdf, /Control Point Layout/)
+  assert.match(pdf, /Increasing Chainage/)
+  assert.match(pdf, /Global Control Points Coordinate/)
+  assert.match(pdf, /CONFIRM BY/)
+  assert.match(pdf, /ENVICO/)
   assert.match(pdf, /31\.4690/)
   assert.match(pdf, /VIA06/)
   assert.match(pdf, /P684_P687/)
-  assert.match(pdf, /Coordinate System: Global/)
-  assert.match(pdf, /10\.000/)
+  assert.match(pdf, /2026-11-16/)
+  assert.doesNotMatch(pdf, /Coordinate System/)
+  assert.doesNotMatch(pdf, /Approved Elevation/)
+  assert.doesNotMatch(pdf, /global reference/)
   assert.match(pdf, /P1_End/)
   assert.match(pdf, /P4_End/)
   const localReport = settingOutReport({
@@ -444,7 +452,8 @@ test("PDF and Excel reports carry the selected mode and numeric coordinates", as
     table,
   })
   const localPdf = Buffer.from(settingOutPdf(localReport)).toString("latin1")
-  assert.match(localPdf, /Coordinate System: Local/)
+  assert.match(localPdf, /Local Control Points Coordinate/)
+  assert.doesNotMatch(localPdf, /Coordinate System/)
   const bytes = await settingOutWorkbook(report)
   const workbook = new ExcelJS.Workbook()
   await workbook.xlsx.load(Buffer.from(bytes))
@@ -462,6 +471,37 @@ test("PDF and Excel reports carry the selected mode and numeric coordinates", as
   assert.equal(centerX.numFmt, "0.0000")
   const centerZ = sheet.getRow(p2Row).getCell(4)
   assert.equal(centerZ.value, table.nodes[1].global.center.z)
+})
+
+test("setting out PDF keeps every segment label when the BCM has many nodes", () => {
+  const nodes = Array.from({ length: 40 }, (_, index) => {
+    const label = `N${String(index).padStart(2, "0")}`
+    const point = { x: 500000 + index, y: 1500000 + index, z: 30 + index / 1000 }
+    return { label, center: point, east: { ...point, x: point.x + 1 }, west: { ...point, x: point.x - 1 } }
+  })
+  const pdf = Buffer.from(settingOutPdf({
+    projectName: "VI06",
+    packageName: "BC08-6",
+    bcmLabel: "P1241 to P1245",
+    mode: "Global",
+    adjustmentMm: 0,
+    generatedOn: "2026-12-16",
+    piers: [
+      { name: "P1241", x: 517060.8206, y: 1570727.2631, z: 30.617 },
+      { name: "P1243", x: 517050.2897, y: 1570668.1946, z: 30.9177 },
+      { name: "P1244", x: 517038.2836, y: 1570568.9511, z: 31.4189 },
+      { name: "P1245", x: 517032.2287, y: 1570509.2574, z: 31.7196 },
+    ],
+    nodes,
+  })).toString("latin1")
+  for (const node of nodes) assert.match(pdf, new RegExp(node.label))
+  assert.match(pdf, /517060\.8206/)
+  assert.match(pdf, /CONFIRM BY/)
+  assert.match(pdf, /SURVEY/)
+  assert.match(pdf, /CHECK/)
+  assert.doesNotMatch(pdf, /Coordinate System/)
+  const pages = pdf.match(/\/Type \/Page(?!s)/g)?.length ?? 0
+  assert.ok(pages >= 2, `expected the long node list to continue on another page, got ${pages}`)
 })
 
 test("approved camber is added to setting-out Z and leaves X, Y, and pier elevations unchanged", async () => {
