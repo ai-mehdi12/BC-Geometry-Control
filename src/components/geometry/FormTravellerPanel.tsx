@@ -14,7 +14,6 @@ import {
 import { methodBDeflectionReference } from "@/lib/construction-deflection"
 import { controlLayoutForGroup } from "@/lib/control-layout"
 import { buildErectionSheet, erectionErrorMm } from "@/lib/erection-sheet"
-import { formSettingSheetPdf, formTravellerImageDataUrl } from "@/lib/ft-casting-report"
 import { FormSettingSheet } from "@/components/geometry/FormSettingSheet"
 import { FormTravellerFigure } from "@/components/geometry/FormTravellerFigure"
 import { formSettingDate, formSettingPierHeading, formSettingSheetTargetTable } from "@/lib/form-setting-sheet"
@@ -500,14 +499,15 @@ export function FormTravellerPanel({
     setApprovalPhase("exporting")
     try {
       await guardExport("ft-casting-pdf", async () => {})
-      const sheet = formSettingSheetPdf({
+      const formReport = await import("@/lib/ft-casting-report")
+      const sheet = formReport.formSettingSheetPdf({
         approval: activeApproval,
         segmentLabel: sequence[nextIndex]?.label || "",
         stationX: Number.isFinite(nextStation) ? nextStation : null,
         settingOutLocalXCenter:
           typeof nextSettingLocalCenterX === "number" && Number.isFinite(nextSettingLocalCenterX) ? nextSettingLocalCenterX : null,
         selfReferenced,
-        imageDataUrl: await formTravellerImageDataUrl(),
+        imageDataUrl: await formReport.formTravellerImageDataUrl(),
       })
       if (!sheet) return
       const url = URL.createObjectURL(new Blob([sheet.bytes], { type: "application/pdf" }))

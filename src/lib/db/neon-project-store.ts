@@ -44,8 +44,11 @@ export function createNeonProjectStore(databaseUrl = readDatabaseUrl()): Project
   }
 
   async function loadSharedStoreShell(): Promise<SharedStore> {
-    const registry = await loadRegistry()
-    const pointerRows = await getSql()`SELECT active_project_id, active_project_name, saved_at FROM workspace_pointer WHERE id = 1`
+    const sql = getSql()
+    const [registry, pointerRows] = await Promise.all([
+      loadRegistry(),
+      sql`SELECT active_project_id, active_project_name, saved_at FROM workspace_pointer WHERE id = 1`,
+    ])
     const pointer = pointerRows[0]
     return {
       active: String(pointer?.active_project_name || ""),
@@ -69,11 +72,20 @@ export function createNeonProjectStore(databaseUrl = readDatabaseUrl()): Project
     },
 
     async readProjectRecord(id: string) {
-      const registry = await loadRegistry()
-      const meta = registry.find((item) => item.id === id)
-      if (!meta) return null
-      const record = await rebuildProjectRecordFromDb(id, url)
-      if (!record) return null
+      const sql = getSql()
+      const [rows, record] = await Promise.all([
+        sql`SELECT id, project_name, package_name, created_at, updated_at FROM projects WHERE id = ${id} LIMIT 1`,
+        rebuildProjectRecordFromDb(id, url),
+      ])
+      const row = rows[0]
+      if (!row || !record) return null
+      const meta: ProjectMetadata = {
+        id: String(row.id),
+        name: String(row.project_name),
+        packageName: String(row.package_name),
+        createdAt: isoTimestampString(row.created_at),
+        updatedAt: isoTimestampString(row.updated_at),
+      }
       return { record, savedAt: meta.updatedAt, meta }
     },
 
@@ -134,7 +146,14 @@ export function createNeonProjectStore(databaseUrl = readDatabaseUrl()): Project
     async activeProjectRecord(store: SharedStore) {
       const activeId = store.activeId
       if (!activeId) return null
-      return this.readProjectRecord(activeId).then((opened) => (opened ? { record: opened.record, savedAt: opened.savedAt } : null))
+      const known = store.registry.find((item) => item.id === activeId)
+      if (!known) {
+        const opened = await this.readProjectRecord(activeId)
+        return opened ? { record: opened.record, savedAt: opened.savedAt } : null
+      }
+      const record = await rebuildProjectRecordFromDb(activeId, url)
+      if (!record) return null
+      return { record, savedAt: known.updatedAt }
     },
 
     async deleteProjectById(id: string) {

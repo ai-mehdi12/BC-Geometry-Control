@@ -25,8 +25,7 @@ export async function POST(request: Request) {
       await limiter.recordFailure(bucketKey)
       return jsonResponse({ ok: false, message: "Invalid username or password." }, 401)
     }
-    await limiter.recordSuccess(bucketKey)
-    const session = await getSessionStore().createSession(user.id)
+    const [session] = await Promise.all([getSessionStore().createSession(user.id), limiter.recordSuccess(bucketKey)])
     return jsonResponse(
       { ok: true, user: { id: user.id, username: user.username, fullName: user.fullName, email: user.email, role: user.role } },
       200,

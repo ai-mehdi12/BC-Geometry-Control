@@ -9,14 +9,13 @@ import { buildControlLineTable, surveyStageForNode } from "@/lib/control-line"
 import { readReferences } from "@/lib/geometry/casting-reference"
 import { fmt, picture, readNumber, type AppState } from "@/lib/model"
 import { buildErectionSheet, targetElevationM } from "@/lib/erection-sheet"
-import { erectionHistoryPdf, erectionHistoryPdfFilename } from "@/lib/erection-history-report"
 import { formatCastingApprovalDateDisplay, formSettingPierHeading, formSettingPierName } from "@/lib/form-setting-sheet"
 import { useAuth } from "@/components/auth/AuthProvider"
 import { guardExport } from "@/lib/auth/export-guard"
 import { BoxGirderSurveyDiagram } from "@/components/geometry/BoxGirderSurveyDiagram"
 import { SavedProjectFields, type ProjectSelection } from "./SavedProjectFields"
 import { isSelfReferencedNode } from "@/lib/form-traveller"
-import { formSettingSheetPdf, formTravellerImageDataUrl, NO_APPROVED_FORM_SETTING_SHEET } from "@/lib/ft-casting-report"
+import { NO_APPROVED_FORM_SETTING_SHEET } from "@/lib/ft-casting-messages"
 import { adjustedElevation, approvedAdjustmentMm, buildSettingOutTable } from "@/lib/setting-out"
 import {
   chosenErectionRecords,
@@ -356,7 +355,7 @@ export function SurveySubmissionPanel({
   const downloadHistory = () => {
     if (exporting || !canExport("survey-fabrication-status")) return
     setExporting("history")
-    void guardExport("survey-fabrication-status", () => {
+    void guardExport("survey-fabrication-status", async () => {
       const today = new Date()
       const generatedOn = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`
       const records = erectionRecords(approved.surveys, packed.key)
@@ -367,7 +366,8 @@ export function SurveySubmissionPanel({
         settingOut,
         surveys: chosenErectionRecords(records),
       })
-      const bytes = erectionHistoryPdf({
+      const historyReport = await import("@/lib/erection-history-report")
+      const bytes = historyReport.erectionHistoryPdf({
         projectName,
         packageName,
         bcmLabel: labels[groupIndex] || "",
@@ -382,7 +382,7 @@ export function SurveySubmissionPanel({
       const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }))
       const link = document.createElement("a")
       link.href = url
-      link.download = erectionHistoryPdfFilename(projectName, packageName)
+      link.download = historyReport.erectionHistoryPdfFilename(projectName, packageName)
       link.click()
       window.setTimeout(() => URL.revokeObjectURL(url), 1000)
     })
@@ -400,13 +400,14 @@ export function SurveySubmissionPanel({
     try {
       await guardExport("survey-form-setting-sheet", async () => {})
       const localCenterX = settingNode?.local?.center?.x
-      const sheet = formSettingSheetPdf({
+      const formReport = await import("@/lib/ft-casting-report")
+      const sheet = formReport.formSettingSheetPdf({
         approval: formApproval,
         segmentLabel: selectedLabel,
         stationX: typeof selectedStation === "number" && Number.isFinite(selectedStation) ? selectedStation : null,
         settingOutLocalXCenter: typeof localCenterX === "number" && Number.isFinite(localCenterX) ? localCenterX : null,
         selfReferenced: isSelfReferencedNode(refs, sheetNodeId),
-        imageDataUrl: await formTravellerImageDataUrl(),
+        imageDataUrl: await formReport.formTravellerImageDataUrl(),
       })
       if (!sheet) return
       const url = URL.createObjectURL(new Blob([sheet.bytes], { type: "application/pdf" }))

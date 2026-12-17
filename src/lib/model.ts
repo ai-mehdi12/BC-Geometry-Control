@@ -378,6 +378,17 @@ export async function listSharedProjects(): Promise<Array<{ id: string; name: st
   }
 }
 
+export async function projectSavedAt(id: string) {
+  try {
+    const response = await fetch(`/api/project?savedAt=1&id=${encodeURIComponent(id)}`, { cache: "no-store", credentials: "include" })
+    if (!response.ok) return null
+    const body = await response.json()
+    return typeof body.savedAt === "string" && body.savedAt ? body.savedAt : null
+  } catch {
+    return null
+  }
+}
+
 export async function openSharedProject(id: string) {
   try {
     const response = await fetch(`/api/project?id=${encodeURIComponent(id)}`, { cache: "no-store", credentials: "include" })

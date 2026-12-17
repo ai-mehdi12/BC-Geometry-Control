@@ -21,17 +21,19 @@ export function createNeonSessionStore(databaseUrl = readDatabaseUrl()): Session
       const createdAt = new Date()
       const expiresAt = new Date(createdAt.getTime() + ttlHours * 60 * 60 * 1000)
       const sql = getSql()
-      await sql`
-        INSERT INTO auth_sessions (token_hash, user_id, created_at, expires_at, revoked_at)
-        VALUES (
-          ${tokenHash},
-          ${userId},
-          ${createdAt.toISOString()},
-          ${expiresAt.toISOString()},
-          NULL
-        )
-      `
-      await sql`DELETE FROM auth_sessions WHERE expires_at <= NOW() OR revoked_at IS NOT NULL`
+      await Promise.all([
+        sql`
+          INSERT INTO auth_sessions (token_hash, user_id, created_at, expires_at, revoked_at)
+          VALUES (
+            ${tokenHash},
+            ${userId},
+            ${createdAt.toISOString()},
+            ${expiresAt.toISOString()},
+            NULL
+          )
+        `,
+        sql`DELETE FROM auth_sessions WHERE expires_at <= NOW() OR revoked_at IS NOT NULL`,
+      ])
       return { token, expiresAt: expiresAt.toISOString() } satisfies CreatedSession
     },
 

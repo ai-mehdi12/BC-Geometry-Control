@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { drawPlan, drawProfile, drawSegmentPlan, drawSpanPlan, drawSpanProfile } from "@/lib/canvas/draw"
 import { importDxf } from "@/lib/geometry/dxf"
 import { importDwg } from "@/lib/geometry/dwg"
@@ -25,6 +25,7 @@ import {
   loadSharedSnapshot,
   loadStored,
   openSharedProject,
+  projectSavedAt,
   persist,
   picture,
   projectHasUnsavedEdits,
@@ -436,11 +437,15 @@ export function GeometryApp() {
   useEffect(() => {
     if (!auth.user) return
     const pull = () => {
-      loadSharedSnapshot().then((snapshot) => {
-        const openId = approvedRef.current?.projectId
-        if (!snapshot || snapshot.savedAt === savedAtRef.current) return
-        if (openId && snapshot.state.projectId && snapshot.state.projectId !== openId) return
-        takeShared(snapshot.state, snapshot.savedAt)
+      const openId = approvedRef.current?.projectId
+      if (!openId) return
+      void projectSavedAt(openId).then((savedAt) => {
+        if (!savedAt || savedAt === savedAtRef.current) return
+        return openSharedProject(openId).then((loaded) => {
+          if (!loaded || loaded.savedAt === savedAtRef.current) return
+          if (approvedRef.current?.projectId !== openId) return
+          takeShared(loaded.state, loaded.savedAt)
+        })
       })
     }
     window.addEventListener("focus", pull)
@@ -513,6 +518,70 @@ export function GeometryApp() {
       segmentPlanRef.current?.draw()
     }
   }, [approved, mainMenu, tab, paint, state?.segment.group])
+
+  const geometry = useMemo(() => {
+    if (!state || !approved) return null
+    const view = picture(approved)
+    const form = picture(state)
+    const methodBApproved = layoutForGroup(approved, form.groupIndex)
+    const deflectionGroupIndex = state.constructionDeflection?.group ?? state.segment.group ?? 0
+    const deflectionView = picture({ ...approved, segment: { ...approved.segment, group: deflectionGroupIndex } })
+    const deflectionReference = methodBDeflectionReference(approved, deflectionGroupIndex)
+    const deflectionColumns = deflectionReference.labels
+    const deflectionReview = deflectionReviewMessage(
+      state.constructionDeflection?.byGroup[String(deflectionGroupIndex)],
+      deflectionColumns,
+      deflectionReference.ids,
+      deflectionReference.legacyFinalLabel,
+    )
+    const deflectionGroup = deflectionGroupForState(
+      { ...state, constructionDeflection: { ...state.constructionDeflection, group: deflectionGroupIndex } },
+      deflectionColumns,
+      deflectionReference.ids,
+      deflectionReference.legacyFinalLabel,
+    )
+    const controlGroupIndex = state.controlLine?.group ?? state.segment.group ?? 0
+    const controlReference = methodBDeflectionReference(approved, controlGroupIndex)
+    const controlView = picture({ ...approved, segment: { ...approved.segment, group: controlGroupIndex } })
+    const controlDeflection = deflectionGroupForState(
+      { ...approved, constructionDeflection: { ...approved.constructionDeflection, group: controlGroupIndex } },
+      controlReference.labels,
+      controlReference.ids,
+      controlReference.legacyFinalLabel,
+    )
+    const controlTable = buildControlLineTable({
+      labels: controlReference.labels,
+      ids: controlReference.ids,
+      localX: controlReference.localX,
+      elevations: controlReference.elevations,
+      nodeNumbers: controlDeflection.nodes.map((node) => node.nodeNumber),
+      stages: controlDeflection.stages.map((stage) => ({ name: stage.name, deflections: stage.deflections })),
+      draftGroup: state.controlLine?.byGroup?.[controlReference.bcmKey],
+      approvedGroup: approved.controlLine?.byGroup?.[controlReference.bcmKey],
+    })
+    const controlLayout = layoutForGroup(approved, controlGroupIndex)
+    const controlCamberPreview = !controlLineGroupsEqual(
+      state.controlLine?.byGroup?.[controlReference.bcmKey],
+      approved.controlLine?.byGroup?.[controlReference.bcmKey],
+    )
+    return {
+      view,
+      form,
+      methodBApproved,
+      deflectionGroupIndex,
+      deflectionView,
+      deflectionReference,
+      deflectionColumns,
+      deflectionReview,
+      deflectionGroup,
+      controlGroupIndex,
+      controlReference,
+      controlView,
+      controlTable,
+      controlLayout,
+      controlCamberPreview,
+    }
+  }, [state, approved])
 
   if (!auth.ready) return <div id="app" style={{ visibility: "hidden" }} aria-busy="true" />
 
@@ -600,10 +669,24 @@ export function GeometryApp() {
     )
   }
 
-  if (!state || !approved) return <div id="app" style={navReady ? undefined : { visibility: "hidden" }} aria-busy="true" />
-  const view = picture(approved)
-  const form = picture(state)
-  const methodBApproved = layoutForGroup(approved, form.groupIndex)
+  if (!state || !approved || !geometry) return <div id="app" style={navReady ? undefined : { visibility: "hidden" }} aria-busy="true" />
+  const {
+    view,
+    form,
+    methodBApproved,
+    deflectionGroupIndex,
+    deflectionView,
+    deflectionReference,
+    deflectionColumns,
+    deflectionReview,
+    deflectionGroup,
+    controlGroupIndex,
+    controlReference,
+    controlView,
+    controlTable,
+    controlLayout,
+    controlCamberPreview,
+  } = geometry
   const draftLocalX = methodBLocalX(
     form.segments.map((segment: SegmentRow) => Number(segment.length) || 0),
     groupEndGap(form.group),
@@ -664,46 +747,6 @@ export function GeometryApp() {
     if (name === "span" || name === "segment") fit.current[name] = true
     setTab(name)
   }
-  const deflectionGroupIndex = state.constructionDeflection?.group ?? state.segment.group ?? 0
-  const deflectionView = picture({ ...approved, segment: { ...approved.segment, group: deflectionGroupIndex } })
-  const deflectionReference = methodBDeflectionReference(approved, deflectionGroupIndex)
-  const deflectionColumns = deflectionReference.labels
-  const deflectionReview = deflectionReviewMessage(
-    state.constructionDeflection?.byGroup[String(deflectionGroupIndex)],
-    deflectionColumns,
-    deflectionReference.ids,
-    deflectionReference.legacyFinalLabel,
-  )
-  const deflectionGroup = deflectionGroupForState(
-    { ...state, constructionDeflection: { ...state.constructionDeflection, group: deflectionGroupIndex } },
-    deflectionColumns,
-    deflectionReference.ids,
-    deflectionReference.legacyFinalLabel,
-  )
-  const controlGroupIndex = state.controlLine?.group ?? state.segment.group ?? 0
-  const controlReference = methodBDeflectionReference(approved, controlGroupIndex)
-  const controlView = picture({ ...approved, segment: { ...approved.segment, group: controlGroupIndex } })
-  const controlDeflection = deflectionGroupForState(
-    { ...approved, constructionDeflection: { ...approved.constructionDeflection, group: controlGroupIndex } },
-    controlReference.labels,
-    controlReference.ids,
-    controlReference.legacyFinalLabel,
-  )
-  const controlTable = buildControlLineTable({
-    labels: controlReference.labels,
-    ids: controlReference.ids,
-    localX: controlReference.localX,
-    elevations: controlReference.elevations,
-    nodeNumbers: controlDeflection.nodes.map((node) => node.nodeNumber),
-    stages: controlDeflection.stages.map((stage) => ({ name: stage.name, deflections: stage.deflections })),
-    draftGroup: state.controlLine?.byGroup?.[controlReference.bcmKey],
-    approvedGroup: approved.controlLine?.byGroup?.[controlReference.bcmKey],
-  })
-  const controlLayout = layoutForGroup(approved, controlGroupIndex)
-  const controlCamberPreview = !controlLineGroupsEqual(
-    state.controlLine?.byGroup?.[controlReference.bcmKey],
-    approved.controlLine?.byGroup?.[controlReference.bcmKey],
-  )
   const canEdit = auth.showEngineeringActions
   const setViewState = (next: AppState, refit?: FitKey) => {
     if (refit) fit.current[refit] = true
@@ -1739,7 +1782,7 @@ export function GeometryApp() {
         </div>
       </section>
 
-      <section className="page" hidden={mainMenu !== "preparation" || tab !== "deflection"}>
+      {mainMenu === "preparation" && tab === "deflection" ? <section className="page">
         <div className="deflection-layout">
           <div className="pane deflection-form">
             <div className="segment-fields">
@@ -1798,9 +1841,9 @@ export function GeometryApp() {
             ) : null}
           </div>
         </div>
-      </section>
+      </section> : null}
 
-      <section className="page" hidden={mainMenu !== "preparation" || tab !== "control"}>
+      {mainMenu === "preparation" && tab === "control" ? <section className="page">
         <div className="control-line-layout">
           <div className="pane control-line-upper">
             <div className="segment-fields">
@@ -1898,8 +1941,8 @@ export function GeometryApp() {
             approvalMessage={controlTable.approvalMessage}
           />
         </div>
-      </section>
-      <section className="page" hidden={mainMenu !== "casting" || castingTab !== "setting-out"}>
+      </section> : null}
+      {mainMenu === "casting" && castingTab === "setting-out" ? <section className="page">
         <SettingOutPanel
           key={scopeKey}
           state={state}
@@ -1910,8 +1953,8 @@ export function GeometryApp() {
           onApply={() => { void commitProject() }}
           onNote={(message) => setState({ ...state, applyNote: message })}
         />
-      </section>
-      <section className="page" hidden={mainMenu !== "casting" || castingTab !== "erection"}>
+      </section> : null}
+      {mainMenu === "casting" && castingTab === "erection" ? <section className="page">
         <ErectionSheetPanel
           key={scopeKey}
           state={state}
@@ -1920,8 +1963,8 @@ export function GeometryApp() {
           selection={selection}
           onState={panelState}
         />
-      </section>
-      <section className="page" hidden={mainMenu !== "casting" || castingTab !== "form-traveller"}>
+      </section> : null}
+      {mainMenu === "casting" && castingTab === "form-traveller" ? <section className="page">
         <FormTravellerPanel
           key={scopeKey}
           state={state}
@@ -1932,8 +1975,8 @@ export function GeometryApp() {
           onApply={commitFormTraveller}
           onCommitApproval={commitCastingApproval}
         />
-      </section>
-      <section className="page" hidden={mainMenu !== "cast-survey"}>
+      </section> : null}
+      {mainMenu === "cast-survey" ? <section className="page">
         <SurveySubmissionPanel
           key={scopeKey}
           state={state}
@@ -1943,7 +1986,7 @@ export function GeometryApp() {
           onState={panelState}
           onSubmit={commitSurvey}
         />
-      </section>
+      </section> : null}
       <footer id="status" hidden={mainMenu === "geometry"} className={warn ? "warn" : undefined}>
         <span>{parts.join("  ·  ")}</span>
         {remoteNote ? <button type="button" onClick={() => {

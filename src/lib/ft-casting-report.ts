@@ -154,7 +154,7 @@ export function ftCastingPdf(report: FtCastingReport) {
   return new Uint8Array(doc.output("arraybuffer"))
 }
 
-export const NO_APPROVED_FORM_SETTING_SHEET = "No valid approved Form Setting Sheet is available for this segment."
+export { NO_APPROVED_FORM_SETTING_SHEET } from "./ft-casting-messages"
 
 /** An active approval only. A missing or cancelled revision is not a form setting sheet. */
 export function activeFormSettingApproval(approval: CastingApproval | null | undefined) {

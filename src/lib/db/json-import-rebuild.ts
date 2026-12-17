@@ -1,4 +1,3 @@
-import type { NeonQueryFunction } from "@neondatabase/serverless"
 import { castingScopeKey, defaultCastingApprovals, type CastingApproval } from "../casting-approval"
 import { defaultFormTraveller, type FtRecord, type FtState } from "../form-traveller"
 import { defaultSurveyState, type SurveySnapshot, type SurveyState } from "../survey-submission"
@@ -36,11 +35,19 @@ export async function rebuildProjectRecordFromDb(
   const sql = createNeonSql(databaseUrl)
   if (!sql) return null
 
-  const engineeringRows = await sql`SELECT * FROM project_engineering WHERE project_id = ${projectId}`
+  const [engineeringRows, uiRows, surveyGroups, surveySubmissions, surveyNodes, formTravellerNodes, formTravellerRecords, castingRows] = await Promise.all([
+    sql`SELECT * FROM project_engineering WHERE project_id = ${projectId}`,
+    sql`SELECT * FROM project_ui_selection WHERE project_id = ${projectId}`,
+    sql`SELECT bcm_key, selected_node_id FROM survey_groups WHERE project_id = ${projectId}`,
+    sql`SELECT id, bcm_key, node_id, lifecycle, payload FROM survey_submissions WHERE project_id = ${projectId}`,
+    sql`SELECT bcm_key, node_id, draft, active_submission_id FROM survey_nodes WHERE project_id = ${projectId}`,
+    sql`SELECT bcm_key, node_id, draft, approved_record_id FROM form_traveller_nodes WHERE project_id = ${projectId}`,
+    sql`SELECT id, payload FROM form_traveller_records WHERE project_id = ${projectId}`,
+    sql`SELECT * FROM casting_approvals WHERE project_id = ${projectId} ORDER BY revision ASC, approved_at ASC`,
+  ])
   if (!engineeringRows.length) return null
   const engineering = engineeringRows[0] as EngineeringRow
 
-  const uiRows = await sql`SELECT * FROM project_ui_selection WHERE project_id = ${projectId}`
   const ui = uiRows[0] as
     | {
         segment_group_index: number
@@ -58,14 +65,14 @@ export async function rebuildProjectRecordFromDb(
   const controlLine = withGroupIndex(engineering.control_line, ui?.control_line_group_index ?? 0)
   const settingOut = withGroupIndex(engineering.setting_out, ui?.setting_out_group_index ?? 0)
 
-  const surveys = await rebuildSurveys(sql, projectId, ui?.survey_group_index ?? 0)
-  const formTraveller = await rebuildFormTraveller(
-    sql,
-    projectId,
+  const surveys = rebuildSurveys(surveyGroups, surveySubmissions, surveyNodes, ui?.survey_group_index ?? 0)
+  const formTraveller = rebuildFormTraveller(
+    formTravellerNodes,
+    formTravellerRecords,
     ui?.form_traveller_group_index ?? 0,
     ui?.form_traveller_group_meta || {},
   )
-  const castingApproval = await rebuildCastingApprovals(sql, projectId)
+  const castingApproval = rebuildCastingApprovals(castingRows)
 
   return {
     projectId,
@@ -85,20 +92,13 @@ export async function rebuildProjectRecordFromDb(
   }
 }
 
-async function rebuildSurveys(sql: NeonQueryFunction<false, false>, projectId: string, groupIndex: number): Promise<SurveyState> {
-  const groups = await sql`SELECT bcm_key, selected_node_id FROM survey_groups WHERE project_id = ${projectId}`
+function rebuildSurveys(
+  groups: Record<string, unknown>[],
+  submissions: Record<string, unknown>[],
+  nodes: Record<string, unknown>[],
+  groupIndex: number,
+): SurveyState {
   if (!groups.length) return { ...defaultSurveyState(), group: groupIndex }
-
-  const submissions = await sql`
-    SELECT id, bcm_key, node_id, lifecycle, payload
-    FROM survey_submissions
-    WHERE project_id = ${projectId}
-  `
-  const nodes = await sql`
-    SELECT bcm_key, node_id, draft, active_submission_id
-    FROM survey_nodes
-    WHERE project_id = ${projectId}
-  `
 
   const bySubmission = new Map<string, SurveySnapshot>()
   const byNodeHistory = new Map<string, SurveySnapshot[]>()
@@ -136,20 +136,13 @@ async function rebuildSurveys(sql: NeonQueryFunction<false, false>, projectId: s
   return { group: groupIndex, byGroup }
 }
 
-async function rebuildFormTraveller(
-  sql: NeonQueryFunction<false, false>,
-  projectId: string,
+function rebuildFormTraveller(
+  nodes: Record<string, unknown>[],
+  records: Record<string, unknown>[],
   groupIndex: number,
   meta: Record<string, { selectedNextId?: string }>,
-): Promise<FtState> {
-  const nodes = await sql`
-    SELECT bcm_key, node_id, draft, approved_record_id
-    FROM form_traveller_nodes
-    WHERE project_id = ${projectId}
-  `
+): FtState {
   if (!nodes.length) return { ...defaultFormTraveller(), group: groupIndex }
-
-  const records = await sql`SELECT id, payload FROM form_traveller_records WHERE project_id = ${projectId}`
   const byRecord = new Map(records.map((row) => [String(row.id), row.payload as FtRecord]))
 
   const byGroup: FtState["byGroup"] = {}
@@ -173,13 +166,7 @@ async function rebuildFormTraveller(
   return { group: groupIndex, byGroup }
 }
 
-async function rebuildCastingApprovals(sql: NeonQueryFunction<false, false>, projectId: string) {
-  const rows = await sql`
-    SELECT *
-    FROM casting_approvals
-    WHERE project_id = ${projectId}
-    ORDER BY revision ASC, approved_at ASC
-  `
+function rebuildCastingApprovals(rows: Record<string, unknown>[]) {
   if (!rows.length) return defaultCastingApprovals()
 
   const byScope: Record<string, CastingApproval[]> = {}

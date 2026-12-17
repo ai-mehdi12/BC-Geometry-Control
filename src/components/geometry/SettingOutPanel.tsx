@@ -5,7 +5,6 @@ import { methodBDeflectionReference } from "@/lib/construction-deflection"
 import { controlLayoutForGroup } from "@/lib/control-layout"
 import { fmt, picture, withSettingOutAdjustment, type AppState } from "@/lib/model"
 import { approvedAdjustmentMm, approvedCamberByNode, buildSettingOutTable, settingOutExportBlock, settingOutFileName, settingOutReport, type SettingOutTriple } from "@/lib/setting-out"
-import { settingOutPdf, settingOutWorkbook } from "@/lib/setting-out-report"
 import { useAuth } from "@/components/auth/AuthProvider"
 import { guardExport } from "@/lib/auth/export-guard"
 import { NumberCell } from "./NumberCell"
@@ -88,7 +87,8 @@ export function SettingOutPanel({
         table,
       })
       const filename = settingOutFileName(report.projectName, report.packageName, startPier || "start", endPier || "end", mode, format)
-      const bytes = format === "pdf" ? settingOutPdf(report) : await settingOutWorkbook(report)
+      const reportModule = await import("@/lib/setting-out-report")
+      const bytes = format === "pdf" ? reportModule.settingOutPdf(report) : await reportModule.settingOutWorkbook(report)
       const blob = new Blob([bytes], { type: format === "pdf" ? "application/pdf" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" })
       const url = URL.createObjectURL(blob)
       const link = document.createElement("a")
