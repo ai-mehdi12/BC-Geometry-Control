@@ -81,9 +81,11 @@ Production builds use `turbopackIgnore` on JSON rollback filesystem access; runt
 |--------|--------|
 | Application code | Push to `main` → Vercel rebuilds |
 | Schema | `db:migrate:production` against production `DATABASE_URL` |
+| Engineering data | Controlled import or in-app Supervisor edits (Neon upserts) — no dev→prod URL swap |
 
 Migrations `004_bc_bridge_approvals` and `005_bcm_downstream_visibility` add empty tables. They do not rewrite projects, users, casting approvals, or surveys. Copy BC Bridge approval or Hide/Restore rows only when the Project, Package, and BCM match and the intended production setting is explicit. Do not bulk-copy development engineering data over a newer production branch.
-| Engineering data | Controlled import or in-app Supervisor edits (Neon upserts) — no dev→prod URL swap |
+
+On 2026-12-17 those two migrations were applied to production before release `276bf9a` (deployment `dpl_7Pb5ykNBc2z6VeN5KWZjsjpKttYJ`, functions in `sin1`). No approval or visibility rows were inserted. The production domain stayed [https://nextjs-app-nine-drab.vercel.app](https://nextjs-app-nine-drab.vercel.app).
 
 ## Rollback
 
