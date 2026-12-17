@@ -8,6 +8,8 @@ import { applyControlLineState, controlLineChanged, defaultControlLine, normaliz
 import { applySettingOutState, defaultSettingOut, normalizeSettingOut, settingOutChanged } from "./setting-out"
 import { defaultSurveyState, normalizeSurveys, surveyChanged } from "./survey-submission"
 import { defaultFormTraveller, formTravellerChanged, normalizeFormTraveller } from "./form-traveller"
+import { normalizeBcBridgeApprovals, type BcBridgeApproval } from "./bc-bridge-approval"
+import { normalizeBcmVisibility, type BcmVisibility } from "./bcm-visibility"
 import { castingApprovalChanged, defaultCastingApprovals, normalizeCastingApprovals } from "./casting-approval"
 import { type CastingReferences, readReferences, referenceAssignmentErrors, referencesEqual } from "./geometry/casting-reference"
 import { bcmStorageKey, displayedFinalLabel, nodeStorageId } from "./geometry/method-b"
@@ -94,6 +96,8 @@ export type AppState = {
   surveys?: import("./survey-submission").SurveyState
   formTraveller?: import("./form-traveller").FtState
   castingApproval?: import("./casting-approval").CastingApprovalState
+  bcBridgeApprovals?: BcBridgeApproval[]
+  bcmVisibility?: BcmVisibility[]
   applied: { horizontal: HPoint[]; vertical: VPoint[] } | null
   applyNote: string
 }
@@ -247,6 +251,8 @@ export function freshState(): AppState {
     surveys: defaultSurveyState(),
     formTraveller: defaultFormTraveller(),
     castingApproval: defaultCastingApprovals(),
+    bcBridgeApprovals: [],
+    bcmVisibility: [],
     applied: null,
     applyNote: "",
   }
@@ -290,6 +296,8 @@ export function applySaved(saved: any, state: AppState): AppState | null {
   next.surveys = normalizeSurveys(saved.surveys)
   next.formTraveller = normalizeFormTraveller(saved.formTraveller)
   next.castingApproval = normalizeCastingApprovals(saved.castingApproval)
+  next.bcBridgeApprovals = normalizeBcBridgeApprovals(saved.bcBridgeApprovals)
+  next.bcmVisibility = normalizeBcmVisibility(saved.bcmVisibility)
   return next
 }
 
@@ -364,6 +372,56 @@ export async function publishApproved(state: AppState) {
     return { ok: true as const, savedAt: body.savedAt as string }
   } catch {
     return { ok: false as const, message: "The project could not be saved to the server." }
+  }
+}
+
+export async function saveBcmVisibility(action: "hide-bcm" | "restore-bcm", projectId: string, bcmKey: string, bcmLabel: string) {
+  try {
+    const response = await fetch("/api/project", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, projectId, bcmKey, bcmLabel }),
+      cache: "no-store",
+    })
+    const body = await response.json().catch(() => ({}))
+    const message = typeof body.message === "string" && body.message.trim() ? body.message.trim() : ""
+    if (!response.ok) return { ok: false as const, message: message || "The BCM visibility could not be saved." }
+    return { ok: true as const, visibility: normalizeBcmVisibility(body.visibility) }
+  } catch {
+    return { ok: false as const, message: "The BCM visibility could not be saved." }
+  }
+}
+
+export async function listDownstreamScopes(): Promise<import("./bc-bridge-approval").DownstreamScope[]> {
+  try {
+    const response = await fetch("/api/project?bcBridge=1", { cache: "no-store", credentials: "include" })
+    if (!response.ok) return []
+    const body = await response.json()
+    return Array.isArray(body.scopes) ? body.scopes : []
+  } catch {
+    return []
+  }
+}
+
+export async function saveBcBridgeDecision(action: "approve-bc-bridge" | "revoke-bc-bridge", projectId: string, bcmKey: string, bcmLabel: string) {
+  try {
+    const response = await fetch("/api/project", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, projectId, bcmKey, bcmLabel }),
+      cache: "no-store",
+    })
+    const body = await response.json().catch(() => ({}))
+    const message = typeof body.message === "string" && body.message.trim() ? body.message.trim() : ""
+    if (!response.ok) return { ok: false as const, message: message || "The BC Bridge approval could not be saved." }
+    if (!body.record || typeof body.savedAt !== "string") {
+      return { ok: false as const, message: message || "The server did not confirm the BC Bridge approval." }
+    }
+    return { ok: true as const, savedAt: body.savedAt as string, record: body.record }
+  } catch {
+    return { ok: false as const, message: "The BC Bridge approval could not be saved." }
   }
 }
 
@@ -508,6 +566,8 @@ export function approvedPayload(state: AppState) {
     surveys: normalizeSurveys(state.surveys),
     formTraveller: normalizeFormTraveller(state.formTraveller),
     castingApproval: normalizeCastingApprovals(state.castingApproval),
+    bcBridgeApprovals: normalizeBcBridgeApprovals(state.bcBridgeApprovals),
+    bcmVisibility: normalizeBcmVisibility(state.bcmVisibility),
     applied: state.applied,
   }
 }
@@ -766,6 +826,8 @@ export function applyProject(draft: AppState, approved: AppState = draft) {
       surveys: normalizeSurveys(draft.surveys ?? setting.state.surveys),
       formTraveller: normalizeFormTraveller(draft.formTraveller ?? setting.state.formTraveller),
       castingApproval: normalizeCastingApprovals(draft.castingApproval ?? setting.state.castingApproval),
+      bcBridgeApprovals: normalizeBcBridgeApprovals(approved.bcBridgeApprovals),
+      bcmVisibility: normalizeBcmVisibility(approved.bcmVisibility),
     },
   }
 }
@@ -807,6 +869,8 @@ export function absorbApproved(draft: AppState, previous: AppState, incoming: Ap
   else next = { ...next, formTraveller: normalizeFormTraveller(incoming.formTraveller) }
   if (castingApprovalChanged(draft.castingApproval, previous.castingApproval)) held.push("casting approval")
   else next = { ...next, castingApproval: normalizeCastingApprovals(incoming.castingApproval) }
+  next = { ...next, bcBridgeApprovals: normalizeBcBridgeApprovals(incoming.bcBridgeApprovals) }
+  next = { ...next, bcmVisibility: normalizeBcmVisibility(incoming.bcmVisibility) }
   return { draft: next, held }
 }
 

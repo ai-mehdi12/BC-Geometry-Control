@@ -1,11 +1,13 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import {
+  NO_APPROVED_BC_BRIDGES,
   NO_BCM_GROUPS,
   NO_SAVED_PROJECTS,
   SELECT_BCM,
   SELECT_PACKAGE,
   SELECT_VALID_PROJECT,
+  downstreamScopeNotice,
   packagesFor,
   projectNames,
   scopeNotice,
@@ -42,4 +44,23 @@ test("scope notices ask for a saved project before showing BCM data", () => {
   assert.equal(scopeNotice({ ...base, bcmCount: 0, bcmSelected: false }), NO_BCM_GROUPS)
   assert.equal(scopeNotice({ ...base, bcmSelected: false }), SELECT_BCM)
   assert.equal(scopeNotice(base), null)
+})
+
+test("downstream selectors stay on approved BCMs", () => {
+  const base = {
+    catalogReady: true,
+    scopesReady: true,
+    approvedProjectCount: 1,
+    projectName: "VIA06",
+    projectAvailable: true,
+    packageName: "P684_P687",
+    approvedBcmCount: 1,
+    bcmSelected: false,
+    pending: false,
+  }
+  assert.equal(downstreamScopeNotice({ ...base, approvedProjectCount: 0 }), NO_APPROVED_BC_BRIDGES)
+  assert.equal(downstreamScopeNotice({ ...base, approvedBcmCount: 0 }), NO_APPROVED_BC_BRIDGES)
+  assert.equal(downstreamScopeNotice(base), "Select a BCM.")
+  assert.equal(downstreamScopeNotice({ ...base, bcmSelected: true }), null)
+  assert.equal(downstreamScopeNotice({ ...base, scopesReady: false }), "Loading the selected project.")
 })

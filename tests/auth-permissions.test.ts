@@ -1,6 +1,8 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import {
+  canApproveBcBridge,
+  canSetBcmVisibility,
   canApproveCasting,
   canCancelSurvey,
   canCreateProjects,
@@ -28,6 +30,8 @@ test("supervisor has full engineering and export rights", () => {
   assert.equal(canExport("segment-plan-dxf", "SUPERVISOR"), true)
   assert.equal(engineeringReadOnly("SUPERVISOR"), false)
   assert.equal(authorizeCastingApproval({ userId: "u1" }, "SUPERVISOR").ok, true)
+  assert.equal(canApproveBcBridge("SUPERVISOR"), true)
+  assert.equal(canSetBcmVisibility("SUPERVISOR"), true)
 })
 
 test("surveyor is read-only outside survey submission", () => {
@@ -45,6 +49,8 @@ test("surveyor is read-only outside survey submission", () => {
   assert.equal(canExport("setting-out-report", "SURVEYOR"), false)
   assert.equal(canExport("segment-plan-dxf", "SURVEYOR"), false)
   assert.equal(authorizeCastingApproval({ userId: "u1" }, "SURVEYOR").ok, false)
+  assert.equal(canApproveBcBridge("SURVEYOR"), false)
+  assert.equal(canSetBcmVisibility("SURVEYOR"), false)
   assert.equal(surveySubmitAuthorized("SURVEYOR").ok, true)
   assert.equal(surveyCancellationAuthorized({ bcmKey: "k", nodeId: "n" }, "SURVEYOR").ok, true)
 })
@@ -67,4 +73,6 @@ test("viewer cannot mutate, export, or manage users", () => {
   assert.equal(surveySubmitAuthorized("VIEWER").ok, false)
   assert.equal(surveyCancellationAuthorized({ bcmKey: "k", nodeId: "n" }, "VIEWER").ok, false)
   assert.equal(authorizeCastingCancellation({ userId: "u1" }, "VIEWER").ok, false)
+  assert.equal(canApproveBcBridge("VIEWER"), false)
+  assert.equal(canSetBcmVisibility("VIEWER"), false)
 })

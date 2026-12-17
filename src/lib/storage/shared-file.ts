@@ -252,6 +252,17 @@ function backupSharedFile(file: string, now: string) {
   return backup
 }
 
+/** Replace only the BCM visibility list. Engineering, survey, and casting fields stay as stored. */
+export function updateProjectBcmVisibility(projectId: string, visibility: unknown, file = sharedProjectPath) {
+  const id = String(projectId || "").trim()
+  const store = readSharedStore(file)
+  const current = store.projects[id]
+  if (!id || !current || typeof current !== "object") return { ok: false as const, message: "That project is not in the registry." }
+  store.projects[id] = { ...(current as Record<string, unknown>), bcmVisibility: visibility }
+  writeStore(store, file)
+  return { ok: true as const }
+}
+
 function writeStore(store: SharedStore, file: string) {
   fs.mkdirSync(path.dirname(file), { recursive: true })
   const body: SharedStore = {

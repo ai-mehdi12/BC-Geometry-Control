@@ -1,8 +1,12 @@
 import { createNeonSql, readDatabaseUrl } from "./neon-sql"
 import { canonicalProjectRecordSha256 } from "./json-import-canonical"
 import { isoTimestampOrNull } from "./timestamps"
-import { defaultJsonImportPaths, buildJsonImportPlan, type JsonImportCounts } from "./json-import-plan"
-import { loadImportBundle } from "./json-import-load"
+import {
+  defaultJsonImportPaths,
+  buildImportCountsFromBundle,
+  type JsonImportCounts,
+} from "./json-import-plan"
+import { loadImportBundle, type LoadedImportBundle } from "./json-import-load"
 import { rebuildProjectRecordFromDb } from "./json-import-rebuild"
 import type { UserRecord } from "../auth/types"
 
@@ -22,26 +26,24 @@ export type ImportVerifyResult =
     }
   | { ok: false; mismatches: ImportVerifyMismatch[]; counts?: { expected: JsonImportCounts; database: JsonImportCounts } }
 
-export async function verifyJsonImport(paths = defaultJsonImportPaths(), databaseUrl = readDatabaseUrl()): Promise<ImportVerifyResult> {
+export async function verifyImportBundle(
+  bundle: LoadedImportBundle,
+  databaseUrl = readDatabaseUrl(),
+): Promise<ImportVerifyResult> {
   const sql = createNeonSql(databaseUrl)
   if (!sql) {
     return { ok: false, mismatches: [{ kind: "count", message: "DATABASE_URL is not configured." }] }
   }
 
-  const loaded = loadImportBundle(paths)
-  if (!loaded.ok) {
-    return { ok: false, mismatches: [{ kind: "count", message: loaded.message }] }
-  }
-
-  const plan = buildJsonImportPlan(paths)
+  const expectedCounts = buildImportCountsFromBundle(bundle)
   const databaseCounts = await readDatabaseCounts(sql)
   const mismatches: ImportVerifyMismatch[] = []
 
-  compareCounts(plan.counts, databaseCounts, mismatches)
+  compareCounts(expectedCounts, databaseCounts, mismatches)
 
   let projectsVerified = 0
-  for (const meta of loaded.bundle.store.registry) {
-    const source = loaded.bundle.store.projects[meta.id]
+  for (const meta of bundle.store.registry) {
+    const source = bundle.store.projects[meta.id]
     if (!source) continue
     const rebuilt = await rebuildProjectRecordFromDb(meta.id, databaseUrl)
     if (!rebuilt) {
@@ -67,29 +69,37 @@ export async function verifyJsonImport(paths = defaultJsonImportPaths(), databas
     FROM users
   `
   const dbById = new Map(dbUsers.map((row) => [String(row.id), row]))
-  for (const user of loaded.bundle.users) {
+  for (const user of bundle.users) {
     const row = dbById.get(user.id)
     if (!row) {
       mismatches.push({ kind: "user", userId: user.id, message: "User missing from database." })
       continue
     }
     if (!usersEquivalent(user, row)) {
-      mismatches.push({ kind: "user", userId: user.id, message: "User fields differ from JSON (password hash compared, not printed)." })
+      mismatches.push({ kind: "user", userId: user.id, message: "User fields differ from source (password hash compared, not printed)." })
       continue
     }
     usersVerified += 1
   }
 
   if (mismatches.length) {
-    return { ok: false, mismatches, counts: { expected: plan.counts, database: databaseCounts } }
+    return { ok: false, mismatches, counts: { expected: expectedCounts, database: databaseCounts } }
   }
 
   return {
     ok: true,
-    counts: { expected: plan.counts, database: databaseCounts },
+    counts: { expected: expectedCounts, database: databaseCounts },
     projectsVerified,
     usersVerified,
   }
+}
+
+export async function verifyJsonImport(paths = defaultJsonImportPaths(), databaseUrl = readDatabaseUrl()): Promise<ImportVerifyResult> {
+  const loaded = loadImportBundle(paths)
+  if (!loaded.ok) {
+    return { ok: false, mismatches: [{ kind: "count", message: loaded.message }] }
+  }
+  return verifyImportBundle(loaded.bundle, databaseUrl)
 }
 
 function usersEquivalent(user: UserRecord, row: Record<string, unknown>) {

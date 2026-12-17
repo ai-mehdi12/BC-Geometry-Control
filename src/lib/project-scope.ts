@@ -1,6 +1,8 @@
 import { picture, type AppState } from "./model"
 
 export const NO_SAVED_PROJECTS = "No saved projects available. Please create and save a project in Preparation for Casting."
+export const NO_APPROVED_BC_BRIDGES =
+  "No approved BC bridges available. Complete and approve a BCM in Preparation for Casting."
 export const NO_BCM_GROUPS = "No BCM groups are defined for the selected project and package."
 export const SELECT_VALID_PROJECT = "Select a valid saved project."
 export const SELECT_PACKAGE = "Select a package for this project."
@@ -49,6 +51,28 @@ export function packagesFor(records: ScopeRecord[], projectName: string): ScopeR
     packages.push({ ...record, name: record.name.trim(), packageName })
   }
   return packages
+}
+
+/** Casting Control and Cast & Survey. An unapproved saved BCM is not a valid selection. */
+export function downstreamScopeNotice(input: {
+  catalogReady: boolean
+  scopesReady: boolean
+  approvedProjectCount: number
+  projectName: string
+  projectAvailable: boolean
+  packageName: string
+  approvedBcmCount: number
+  bcmSelected: boolean
+  pending: boolean
+}): string | null {
+  if (!input.catalogReady) return null
+  if (!input.scopesReady || input.pending) return LOADING_PROJECT
+  if (input.approvedProjectCount === 0) return NO_APPROVED_BC_BRIDGES
+  if (!input.projectName || !input.projectAvailable) return SELECT_VALID_PROJECT
+  if (!input.packageName) return SELECT_PACKAGE
+  if (input.approvedBcmCount === 0) return NO_APPROVED_BC_BRIDGES
+  if (!input.bcmSelected) return SELECT_BCM
+  return null
 }
 
 export function scopeNotice(input: {

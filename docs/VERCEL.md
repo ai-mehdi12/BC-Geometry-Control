@@ -26,26 +26,36 @@ Optional: `BC_GEOMETRY_SESSION_TTL_HOURS`, bootstrap user vars (empty DB only).
 
 Keep `DATABASE_URL_DEVELOPMENT` **only** on local machines (never in Vercel).
 
+## Local production credentials
+
+Vercel **Secret** env vars cannot be pulled into gitignored files as real values (`vercel env pull` writes `[SENSITIVE]` placeholders). Copy the Neon **production branch** connection string from the Neon Console (and `BC_GEOMETRY_SESSION_SECRET` from Vercel → Environment Variables) into `.env.production.local` using [docs/env.production.local.example](env.production.local.example). Run `npm run db:production:check` to confirm the URL is not a placeholder and the host differs from `.env.local` development.
+
 ## Production Neon workflow
 
-Run from a trusted machine **after** setting production env vars in the shell (not committed):
+Run from a trusted machine with `.env.production.local` configured (never commit):
 
 ```bash
-# 1. Inspect existing production data
-DATABASE_URL="<production>" BC_GEOMETRY_NEON_TARGET=production npm run db:inspect
+# Preflight (hosts + placeholder check)
+npm run db:production:check
 
-# 2. Backup in Neon Console (branch snapshot / PITR) before writes.
+# Schema on empty production branch (once)
+npm run db:production:init
 
-# 3. Apply migrations
-DATABASE_URL="<production>" BC_GEOMETRY_NEON_TARGET=production npm run db:migrate:production
-DATABASE_URL="<production>" BC_GEOMETRY_NEON_TARGET=production npm run db:verify-schema
+# Preferred data copy: development Neon → production (read-only on dev)
+npm run db:promote:neon
 
-# 4. Promote verified dev snapshot (JSON on disk must match dev Neon — run db:verify-import locally on dev first)
-DATABASE_URL="<production>" BC_GEOMETRY_NEON_TARGET=production npm run db:import-json:production
-DATABASE_URL="<production>" BC_GEOMETRY_NEON_TARGET=production BC_GEOMETRY_PRODUCTION_IMPORT_APPROVE=1 npm run db:import-json:production -- --apply
+# Neon Console: production branch snapshot before --apply
+BC_GEOMETRY_PRODUCTION_BACKUP_ACK=1 BC_GEOMETRY_PRODUCTION_IMPORT_APPROVE=1 npm run db:promote:neon -- --apply
 
-# Sessions and rate limits are not imported; users sign in again on production.
+# Alternate JSON path (only if data/*.json matches dev Neon: npm run db:verify-import)
+npm run db:production:init -- --import
 ```
+
+Manual steps (same guards) remain available: `db:inspect`, `db:migrate:production`, `db:verify-schema`, `db:import-json:production` with `BC_GEOMETRY_PRODUCTION_IMPORT_APPROVE=1` and `--apply`.
+
+If production already has projects/users, set `BC_GEOMETRY_PRODUCTION_OVERWRITE_EXISTING=1` only after backup and explicit approval (upsert by id).
+
+`sessions` and `rate limits` are not imported; users sign in again on production.
 
 `DATABASE_URL` must not equal `DATABASE_URL_DEVELOPMENT` when `BC_GEOMETRY_NEON_TARGET=production`.
 
@@ -71,6 +81,8 @@ Production builds use `turbopackIgnore` on JSON rollback filesystem access; runt
 |--------|--------|
 | Application code | Push to `main` → Vercel rebuilds |
 | Schema | `db:migrate:production` against production `DATABASE_URL` |
+
+Migrations `004_bc_bridge_approvals` and `005_bcm_downstream_visibility` add empty tables. They do not rewrite projects, users, casting approvals, or surveys. Copy BC Bridge approval or Hide/Restore rows only when the Project, Package, and BCM match and the intended production setting is explicit. Do not bulk-copy development engineering data over a newer production branch.
 | Engineering data | Controlled import or in-app Supervisor edits (Neon upserts) — no dev→prod URL swap |
 
 ## Rollback

@@ -10,6 +10,7 @@ import { validateImportBundle } from "../src/lib/db/json-import-validate"
 import { verifyJsonImport } from "../src/lib/db/json-import-verify"
 import {
   assertNeonProductionImportApproved,
+  assertNeonProductionOverwriteIfPopulated,
   assertNeonProductionTarget,
 } from "../src/lib/db/neon-production-guard"
 import { createNeonSql } from "../src/lib/db/neon-sql"
@@ -50,10 +51,11 @@ async function main() {
     process.exit(1)
   }
   const projectRows = await sql`SELECT COUNT(*)::int AS count FROM projects`
+  const userRows = await sql`SELECT COUNT(*)::int AS count FROM users`
   const existingProjects = Number((projectRows[0] as { count?: number })?.count || 0)
-  if (existingProjects > 0 && apply) {
-    console.warn(`Production already has ${existingProjects} project(s); import will upsert by id.`)
-  }
+  const existingUsers = Number((userRows[0] as { count?: number })?.count || 0)
+  console.log(`Production before import: projects=${existingProjects} users=${existingUsers}`)
+  if (apply) assertNeonProductionOverwriteIfPopulated(existingProjects, existingUsers)
 
   if (!apply) {
     console.log("Dry-run complete. Re-run with --apply to write to production.")

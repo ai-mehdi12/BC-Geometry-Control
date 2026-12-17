@@ -1,4 +1,5 @@
 import type { NeonQueryFunction, NeonQueryFunctionInTransaction } from "@neondatabase/serverless"
+import { normalizeBcBridgeApprovals } from "../bc-bridge-approval"
 import type { CastingApproval } from "../casting-approval"
 import type { FtRecord } from "../form-traveller"
 import { normalizeCastingApprovals } from "../casting-approval"
@@ -275,6 +276,27 @@ export function buildProjectQueries(
           ON CONFLICT (project_id, bcm_key, node_id) DO UPDATE SET
             draft = EXCLUDED.draft,
             approved_record_id = EXCLUDED.approved_record_id
+        `,
+      )
+    }
+  }
+
+  if (Object.prototype.hasOwnProperty.call(record, "bcBridgeApprovals")) {
+    queries.push(txn`DELETE FROM bc_bridge_approvals WHERE project_id = ${projectId}`)
+    for (const row of normalizeBcBridgeApprovals(record.bcBridgeApprovals)) {
+      const approvedAt = parseIsoTimestamp(row.approvedAt, `bcBridge.${row.id}.approvedAt`, true)!
+      const revokedAt = parseIsoTimestamp(row.revokedAt, `bcBridge.${row.id}.revokedAt`)
+      queries.push(
+        txn`
+          INSERT INTO bc_bridge_approvals (
+            id, project_id, package_name, bcm_key, bcm_label, status, approved_by, approved_by_name,
+            approved_at, revoked_by, revoked_by_name, revoked_at
+          )
+          VALUES (
+            ${row.id}, ${projectId}, ${row.packageName}, ${row.bcmKey}, ${row.bcmLabel}, ${row.status},
+            ${row.approvedBy}, ${row.approvedByName}, ${approvedAt},
+            ${row.revokedBy}, ${row.revokedByName}, ${revokedAt}
+          )
         `,
       )
     }

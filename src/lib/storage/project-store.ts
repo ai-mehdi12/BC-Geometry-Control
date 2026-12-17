@@ -1,3 +1,5 @@
+import type { DownstreamScope } from "../bc-bridge-approval"
+import type { BcmVisibility } from "../bcm-visibility"
 import type { ProjectMetadata, SharedStore } from "./shared-file"
 
 export type SavedProjectRecord = {
@@ -25,6 +27,10 @@ export interface ProjectStore {
   saveProjectById(record: SavedProjectRecord, now?: string): Promise<SaveProjectResult>
   writeSharedRecord(record: SavedProjectRecord): Promise<SaveProjectResult>
   activeProjectRecord(store: SharedStore): Promise<{ record: SavedProjectRecord; savedAt: string } | null>
+  /** Approved BC Bridge pairs, plus BCM pairs that already have casting or survey records. */
+  listDownstreamScopes(): Promise<DownstreamScope[]>
+  /** Write BCM visibility only. Does not rewrite engineering, casting, or survey rows. */
+  saveBcmVisibility(row: BcmVisibility): Promise<{ ok: true; visibility: BcmVisibility[] } | { ok: false; message: string }>
   /** Remove an isolated test project and dependents (Neon only; no-op on JSON paths). */
   deleteProjectById?(id: string): Promise<void>
 }

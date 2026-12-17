@@ -23,6 +23,14 @@ export function canApproveCasting(role: UserRole) {
   return role === "SUPERVISOR"
 }
 
+export function canApproveBcBridge(role: UserRole) {
+  return role === "SUPERVISOR"
+}
+
+export function canSetBcmVisibility(role: UserRole) {
+  return role === "SUPERVISOR"
+}
+
 export function canCancelCasting(role: UserRole) {
   return role === "SUPERVISOR"
 }

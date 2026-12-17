@@ -6,6 +6,7 @@ import { normalizeFormTraveller } from "../form-traveller"
 import { engineeringSnapshot } from "../storage/shared-file"
 import { normalizeSurveys } from "../survey-submission"
 import { canonicalProjectRecordSha256 } from "./json-import-canonical"
+import type { LoadedImportBundle } from "./json-import-load"
 
 export type JsonImportPaths = {
   sharedProjectPath: string
@@ -105,36 +106,83 @@ export function buildJsonImportPlan(paths: JsonImportPaths): JsonImportPlan {
       const engineering = engineeringSnapshot(record)
       if (!engineering) continue
 
-      const surveys = normalizeSurveys((record as { surveys?: unknown }).surveys)
-      for (const [bcmKey, group] of Object.entries(surveys.byGroup)) {
-        counts.surveyGroups += 1
-        for (const node of Object.values(group.nodes)) {
-          counts.surveyNodes += 1
-          if (node.approved) counts.surveyActive += 1
-          counts.surveyHistorical += node.history.length
-        }
-      }
-
-      const casting = normalizeCastingApprovals((record as { castingApproval?: unknown }).castingApproval)
-      for (const list of Object.values(casting.byScope)) {
-        for (const row of list) {
-          counts.castingApprovals += 1
-          if (row.status === "approved") counts.castingApproved += 1
-          if (row.status === "cancelled") counts.castingCancelled += 1
-        }
-      }
-
-      const ft = normalizeFormTraveller((record as { formTraveller?: unknown }).formTraveller)
-      for (const group of Object.values(ft.byGroup)) {
-        for (const node of Object.values(group.nodes)) {
-          counts.formTravellerNodes += 1
-          if (node.approved) counts.formTravellerApproved += 1
-        }
-      }
+      accumulateRecordImportCounts(counts, record as Record<string, unknown>)
     }
   }
 
   return { counts, checksums, projectChecksums, warnings }
+}
+
+export function emptyJsonImportCounts(): JsonImportCounts {
+  return {
+    projects: 0,
+    legacyByName: 0,
+    users: 0,
+    surveyGroups: 0,
+    surveyNodes: 0,
+    surveyActive: 0,
+    surveyHistorical: 0,
+    castingApprovals: 0,
+    castingApproved: 0,
+    castingCancelled: 0,
+    formTravellerNodes: 0,
+    formTravellerApproved: 0,
+  }
+}
+
+function accumulateRecordImportCounts(counts: JsonImportCounts, record: Record<string, unknown>) {
+  const surveys = normalizeSurveys(record.surveys)
+  for (const group of Object.values(surveys.byGroup)) {
+    counts.surveyGroups += 1
+    for (const node of Object.values(group.nodes)) {
+      counts.surveyNodes += 1
+      if (node.approved) counts.surveyActive += 1
+      counts.surveyHistorical += node.history.length
+    }
+  }
+
+  const casting = normalizeCastingApprovals(record.castingApproval)
+  for (const list of Object.values(casting.byScope)) {
+    for (const row of list) {
+      counts.castingApprovals += 1
+      if (row.status === "approved") counts.castingApproved += 1
+      if (row.status === "cancelled") counts.castingCancelled += 1
+    }
+  }
+
+  const ft = normalizeFormTraveller(record.formTraveller)
+  for (const group of Object.values(ft.byGroup)) {
+    for (const node of Object.values(group.nodes)) {
+      counts.formTravellerNodes += 1
+      if (node.approved) counts.formTravellerApproved += 1
+    }
+  }
+}
+
+/** Inventory counts from an in-memory bundle (Neon export or JSON load). */
+export function buildImportCountsFromBundle(bundle: LoadedImportBundle): JsonImportCounts {
+  const counts = emptyJsonImportCounts()
+  counts.users = bundle.users.length
+  counts.projects = bundle.store.registry.length
+  counts.legacyByName = Object.keys(bundle.store.legacyByName).length
+
+  for (const meta of bundle.store.registry) {
+    const record = bundle.store.projects[meta.id]
+    if (!record || typeof record !== "object") continue
+    accumulateRecordImportCounts(counts, record)
+  }
+
+  return counts
+}
+
+export function projectChecksumsFromBundle(bundle: LoadedImportBundle): ProjectRecordChecksum[] {
+  const checksums: ProjectRecordChecksum[] = []
+  for (const meta of bundle.store.registry) {
+    const record = bundle.store.projects[meta.id]
+    if (!record || typeof record !== "object") continue
+    checksums.push({ projectId: meta.id, recordSha256: canonicalProjectRecordSha256(record) })
+  }
+  return checksums
 }
 
 export function defaultJsonImportPaths(cwd = process.cwd()): JsonImportPaths {

@@ -1,5 +1,39 @@
 import { createNeonSql } from "../src/lib/db/neon-sql"
 
+const APP_TABLES = [
+  "schema_migrations",
+  "projects",
+  "users",
+  "auth_sessions",
+  "login_rate_limits",
+  "casting_approvals",
+  "survey_submissions",
+  "form_traveller_records",
+] as const
+
+type AppTable = (typeof APP_TABLES)[number]
+
+async function countTable(sql: NonNullable<ReturnType<typeof createNeonSql>>, table: AppTable) {
+  switch (table) {
+    case "schema_migrations":
+      return sql`SELECT COUNT(*)::int AS count FROM schema_migrations`
+    case "projects":
+      return sql`SELECT COUNT(*)::int AS count FROM projects`
+    case "users":
+      return sql`SELECT COUNT(*)::int AS count FROM users`
+    case "auth_sessions":
+      return sql`SELECT COUNT(*)::int AS count FROM auth_sessions`
+    case "login_rate_limits":
+      return sql`SELECT COUNT(*)::int AS count FROM login_rate_limits`
+    case "casting_approvals":
+      return sql`SELECT COUNT(*)::int AS count FROM casting_approvals`
+    case "survey_submissions":
+      return sql`SELECT COUNT(*)::int AS count FROM survey_submissions`
+    case "form_traveller_records":
+      return sql`SELECT COUNT(*)::int AS count FROM form_traveller_records`
+  }
+}
+
 async function main() {
   const sql = createNeonSql()
   if (!sql) {
@@ -15,19 +49,25 @@ async function main() {
   })()
   console.log(`Neon inspect (host: ${host})`)
 
-  const counts = {
-    schema_migrations: (await sql`SELECT COUNT(*)::int AS count FROM schema_migrations`)[0],
-    projects: (await sql`SELECT COUNT(*)::int AS count FROM projects`)[0],
-    users: (await sql`SELECT COUNT(*)::int AS count FROM users`)[0],
-    auth_sessions: (await sql`SELECT COUNT(*)::int AS count FROM auth_sessions`)[0],
-    login_rate_limits: (await sql`SELECT COUNT(*)::int AS count FROM login_rate_limits`)[0],
-    casting_approvals: (await sql`SELECT COUNT(*)::int AS count FROM casting_approvals`)[0],
-    survey_submissions: (await sql`SELECT COUNT(*)::int AS count FROM survey_submissions`)[0],
-    form_traveller_records: (await sql`SELECT COUNT(*)::int AS count FROM form_traveller_records`)[0],
+  const existing = await sql`
+    SELECT table_name
+    FROM information_schema.tables
+    WHERE table_schema = 'public'
+      AND table_type = 'BASE TABLE'
+  `
+  const names = new Set(existing.map((row) => String((row as { table_name?: string }).table_name || "")))
+
+  if (!names.has("schema_migrations")) {
+    console.log("  (no application schema yet — migrations will create it)")
   }
 
-  for (const [table, row] of Object.entries(counts)) {
-    console.log(`  ${table}: ${Number((row as { count?: number })?.count ?? 0)}`)
+  for (const table of APP_TABLES) {
+    if (!names.has(table)) {
+      console.log(`  ${table}: (missing)`)
+      continue
+    }
+    const rows = await countTable(sql, table)
+    console.log(`  ${table}: ${Number((rows[0] as { count?: number })?.count ?? 0)}`)
   }
 }
 

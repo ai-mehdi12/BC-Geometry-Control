@@ -2,6 +2,8 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react"
 import {
+  canApproveBcBridge,
+  canSetBcmVisibility,
   canApproveCasting,
   canCancelCasting,
   canCancelSurvey,
@@ -38,6 +40,8 @@ type AuthContextValue = {
   canSubmitSurvey: boolean
   canCancelSurvey: boolean
   canApproveCasting: boolean
+  canApproveBcBridge: boolean
+  canSetBcmVisibility: boolean
   canCancelCasting: boolean
   canExport: (kind: ExportKind) => boolean
   isViewer: boolean
@@ -100,6 +104,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       canSubmitSurvey: role ? canSubmitSurvey(role) : false,
       canCancelSurvey: role ? canCancelSurvey(role) : false,
       canApproveCasting: role ? canApproveCasting(role) : false,
+      canApproveBcBridge: role ? canApproveBcBridge(role) : false,
+      canSetBcmVisibility: role ? canSetBcmVisibility(role) : false,
       canCancelCasting: role ? canCancelCasting(role) : false,
       canExport: (kind: ExportKind) => (role ? canExport(kind, role) : false),
       isViewer: role ? isViewer(role) : false,

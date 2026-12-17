@@ -1142,6 +1142,47 @@ button, input {
 
 .apply-bar .save-state { margin-left: 8px; }
 .apply-bar .save-state.unsaved { color: #8a4b08; }
+.apply-bar .bc-bridge-approve,
+.bc-bridge-bar .bc-bridge-approve {
+  margin-left: 12px;
+  background: #1b7f3a;
+  color: #fff;
+  border: 1px solid #14632d;
+  font-weight: 700;
+}
+.apply-bar .bc-bridge-approve:active,
+.bc-bridge-bar .bc-bridge-approve:active {
+  background: #14632d;
+  border-color: #0f4c22;
+}
+.bc-bridge-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  background: #f3f3f3;
+  border-top: 1px solid #d0d0d0;
+}
+.bc-bridge-status { margin-left: 8px; font-weight: 600; }
+.bc-bridge-status.approved { color: #14632d; }
+.bc-bridge-status.approved::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: #1b7f3a;
+  vertical-align: middle;
+}
+.bc-bridge-status.pending { color: #6b5420; }
+.bcm-visibility { margin-left: 8px; font-weight: 600; }
+.bcm-visibility.hidden { color: #8a4b08; }
+.bcm-visibility.shown { color: #245c38; }
+.apply-bar .bcm-hide,
+.bc-bridge-bar .bcm-hide {
+  margin-left: 8px;
+}
 
 th.name, td.name { text-align: left; }
 

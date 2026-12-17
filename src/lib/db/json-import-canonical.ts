@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto"
+import { normalizeBcBridgeApprovals } from "../bc-bridge-approval"
+import { normalizeBcmVisibility } from "../bcm-visibility"
 import { normalizeCastingApprovals } from "../casting-approval"
 import { normalizeFormTraveller } from "../form-traveller"
 import { normalizeSurveys } from "../survey-submission"
@@ -29,6 +31,8 @@ export function canonicalizeProjectRecord(record: ProjectRecordLike) {
     surveys: normalizeSurveys(record.surveys),
     formTraveller: normalizeFormTraveller(record.formTraveller),
     castingApproval: normalizeCastingApprovals(record.castingApproval),
+    bcBridgeApprovals: normalizeBcBridgeApprovals(record.bcBridgeApprovals),
+    bcmVisibility: normalizeBcmVisibility(record.bcmVisibility),
     applied: record.applied ?? null,
   }
 }

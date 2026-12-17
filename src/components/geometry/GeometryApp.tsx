@@ -16,10 +16,14 @@ import {
   absorbApproved,
   alignmentChanged,
   applyProject,
+  applySaved,
+  bcmKeyForIndex,
   boundsOf,
   fmt,
+  freshState,
   infoChanged,
   createSharedProject,
+  listDownstreamScopes,
   listSharedProjects,
   loadProject,
   loadSharedSnapshot,
@@ -30,6 +34,8 @@ import {
   picture,
   projectHasUnsavedEdits,
   publishApproved,
+  saveBcBridgeDecision,
+  saveBcmVisibility,
   projectStorageKey,
   readNumber,
   segmentChanged,
@@ -65,7 +71,15 @@ import { cancelSurveysForNodes, surveyChanged, type SurveyState } from "@/lib/su
 import { formTravellerChanged, type FtState } from "@/lib/form-traveller"
 import { formTravellerChangeBlocked, lostActiveCastingApprovals, type CastingApprovalState } from "@/lib/casting-approval"
 import { settingOutChanged } from "@/lib/setting-out"
-import { bcmLabelsFor, packagesFor, projectNames, scopeNotice } from "@/lib/project-scope"
+import {
+  activeBcBridgeApproval,
+  controlLineReadyForApproval,
+  downstreamWriteBlock,
+  SAVE_BEFORE_BC_BRIDGE,
+  type DownstreamScope,
+} from "@/lib/bc-bridge-approval"
+import { isBcmHidden } from "@/lib/bcm-visibility"
+import { bcmLabelsFor, downstreamScopeNotice, packagesFor, projectNames, scopeNotice } from "@/lib/project-scope"
 import { ProjectBar, type ProjectCatalogItem } from "./ProjectBar"
 import { ErectionSheetPanel } from "./ErectionSheetPanel"
 import { FormTravellerPanel } from "./FormTravellerPanel"
@@ -319,6 +333,12 @@ export function GeometryApp() {
   const [remoteNote, setRemoteNote] = useState("")
   const [catalog, setCatalog] = useState<ProjectCatalogItem[]>([])
   const [catalogReady, setCatalogReady] = useState(false)
+  const [bridgeScopes, setBridgeScopes] = useState<DownstreamScope[]>([])
+  const [scopesReady, setScopesReady] = useState(false)
+  const [bcBridgePrompt, setBcBridgePrompt] = useState<null | "approve" | "revoke">(null)
+  const [visibilityPrompt, setVisibilityPrompt] = useState<null | "hide" | "restore">(null)
+  const [bcBridgeNote, setBcBridgeNote] = useState("")
+  const pendingBridge = useRef<{ bcmKey: string; bcmLabel: string } | null>(null)
   const [scopeProject, setScopeProject] = useState("")
   const [scopePackage, setScopePackage] = useState("")
   const [scopeBcm, setScopeBcm] = useState<number | null>(null)
@@ -429,10 +449,23 @@ export function GeometryApp() {
       setCatalog(projects)
       setCatalogReady(true)
     })
+    void listDownstreamScopes().then((scopes) => {
+      if (cancel) return
+      setBridgeScopes(scopes)
+      setScopesReady(true)
+    })
     return () => {
       cancel = true
     }
   }, [auth.ready, auth.user])
+
+  useEffect(() => {
+    if (mainMenu !== "casting" && mainMenu !== "cast-survey") return
+    if (!scopesReady || !approved || scopeBcm == null) return
+    const key = bcmKeyForIndex(picture(approved).laid.piers, scopeBcm)
+    const allowed = Boolean(key && bridgeScopes.some((scope) => scope.projectId === approved.projectId && scope.bcmKey === key))
+    if (!allowed) setScopeBcm(null)
+  }, [mainMenu, scopesReady, approved, scopeBcm, bridgeScopes])
 
   useEffect(() => {
     if (!auth.user) return
@@ -793,6 +826,12 @@ export function GeometryApp() {
     setPaint((count) => count + 1)
     after?.()
   }
+  const refreshBridgeScopes = () => {
+    void listDownstreamScopes().then((scopes) => {
+      setBridgeScopes(scopes)
+      setScopesReady(true)
+    })
+  }
   const commitSurvey = async (surveys: SurveyState) => {
     if (!auth.canSubmitSurvey && !auth.canCancelSurvey) {
       return { ok: false, message: "Your role cannot save survey data." }
@@ -801,6 +840,8 @@ export function GeometryApp() {
     const stored = approvedRef.current
     if (!draft || !stored) return { ok: false, message: "The survey could not be saved." }
     const approvedNext = { ...stored, surveys }
+    const blockedSurvey = downstreamWriteBlock(stored, approvedNext)
+    if (blockedSurvey) return { ok: false, message: blockedSurvey }
     const published = await publishApproved(approvedNext)
     if (!published.ok) return { ok: false, message: published.message }
     savedAtRef.current = published.savedAt
@@ -851,6 +892,8 @@ export function GeometryApp() {
     const surveys = cancelSurveysForNodes(stored.surveys, cancelledNodes, auth.user?.role ?? null)
     const draftSurveys = cancelSurveysForNodes(draft.surveys, cancelledNodes, auth.user?.role ?? null)
     const approvedNext = { ...stored, castingApproval, surveys }
+    const blockedCasting = downstreamWriteBlock(stored, approvedNext)
+    if (blockedCasting) return { ok: false as const, message: blockedCasting, state: null }
     const published = await publishApproved(approvedNext)
     if (!published.ok) return { ok: false as const, message: published.message, state: null }
     savedAtRef.current = published.savedAt
@@ -975,6 +1018,7 @@ export function GeometryApp() {
     setScopeBcm(bcm === undefined ? storedBcm : bcm != null && bcm >= 0 && bcm < openedLabels.length ? bcm : null)
     setPendingId("")
     void listSharedProjects().then(setCatalog)
+    refreshBridgeScopes()
   }
   const guardSwitch = (action: () => void) => {
     const draft = stateRef.current
@@ -1026,25 +1070,63 @@ export function GeometryApp() {
       setDialogNote("")
     })
   }
-  const scopePackages = packagesFor(catalog, scopeProject)
+  const downstreamMenu = mainMenu === "casting" || mainMenu === "cast-survey"
+  const selectionCatalog = downstreamMenu
+    ? catalog.filter((item) => bridgeScopes.some((scope) => scope.projectId === item.id))
+    : catalog
+  const scopePackages = packagesFor(selectionCatalog, scopeProject)
   const scopeRecord = scopePackages.find((item) => item.packageName === scopePackage)
   const scopeMatched = Boolean(scopeRecord && approved.projectId === scopeRecord.id)
   const scopeBcmLabels = scopeMatched ? bcmLabelsFor(approved) : []
-  const selectionNotice = scopeNotice({
-    catalogReady,
-    projectCount: catalog.length,
-    projectName: scopeProject,
-    projectAvailable: projectNames(catalog).includes(scopeProject),
-    packageName: scopePackage,
-    bcmCount: scopeBcmLabels.length,
-    bcmSelected: scopeBcm != null && scopeBcm >= 0 && scopeBcm < scopeBcmLabels.length,
-    pending: pendingId !== "" && approved.projectId !== pendingId,
-  })
+  const bcmOptions = scopeBcmLabels.map((label, index) => ({
+    index,
+    label,
+    key: bcmKeyForIndex(view.laid.piers, index) || "",
+  }))
+  const visibleBcmOptions = downstreamMenu
+    ? bcmOptions.filter((option) => option.key && bridgeScopes.some((scope) => scope.projectId === approved.projectId && scope.bcmKey === option.key))
+    : bcmOptions
+  const selectedScopeBcm =
+    downstreamMenu
+      ? scopeBcm != null && visibleBcmOptions.some((option) => option.index === scopeBcm)
+        ? scopeBcm
+        : null
+      : scopeBcm
+  const pendingSelection = pendingId !== "" && approved.projectId !== pendingId
+  const selectionNotice = downstreamMenu
+    ? downstreamScopeNotice({
+        catalogReady,
+        scopesReady,
+        approvedProjectCount: selectionCatalog.length,
+        projectName: scopeProject,
+        projectAvailable: projectNames(selectionCatalog).includes(scopeProject),
+        packageName: scopePackage,
+        approvedBcmCount: visibleBcmOptions.length,
+        bcmSelected: selectedScopeBcm != null,
+        pending: pendingSelection,
+      })
+    : scopeNotice({
+        catalogReady,
+        projectCount: catalog.length,
+        projectName: scopeProject,
+        projectAvailable: projectNames(catalog).includes(scopeProject),
+        packageName: scopePackage,
+        bcmCount: scopeBcmLabels.length,
+        bcmSelected: scopeBcm != null && scopeBcm >= 0 && scopeBcm < scopeBcmLabels.length,
+        pending: pendingSelection,
+      })
+  const keptDownstreamBcm = (state: AppState, projectId: string, index: number) => {
+    if (index < 0) return null
+    if (!downstreamMenu) return index
+    const key = bcmKeyForIndex(picture(state).laid.piers, index)
+    if (!key || !bridgeScopes.some((scope) => scope.projectId === projectId && scope.bcmKey === key)) return null
+    return index
+  }
   const selectScopeProject = (name: string) => {
     guardSwitch(() => {
       setScopeProject(name)
       setScopeBcm(null)
-      const kept = packagesFor(catalog, name).find((item) => item.packageName === scopePackage)
+      const kept = packagesFor(selectionCatalog, name).find((item) => item.packageName === scopePackage)
       if (!kept) {
         setScopePackage("")
         setPendingId("")
@@ -1067,7 +1149,7 @@ export function GeometryApp() {
   }
   const selectScopePackage = (packageName: string) => {
     guardSwitch(() => {
-      const match = packagesFor(catalog, scopeProject).find((item) => item.packageName === packageName)
+      const match = packagesFor(selectionCatalog, scopeProject).find((item) => item.packageName === packageName)
       if (!match) return
       const previous = scopeBcm != null ? (scopeMatched ? bcmLabelsFor(approved)[scopeBcm] || "" : "") : ""
       setScopePackage(packageName)
@@ -1075,7 +1157,7 @@ export function GeometryApp() {
       if (match.id === approved.projectId) {
         const nextLabels = bcmLabelsFor(approved)
         const index = previous ? nextLabels.indexOf(previous) : -1
-        setScopeBcm(index >= 0 ? index : null)
+        setScopeBcm(keptDownstreamBcm(approved, match.id, index))
         setPendingId("")
         return
       }
@@ -1088,27 +1170,140 @@ export function GeometryApp() {
         }
         const nextLabels = bcmLabelsFor(loaded.state)
         const index = previous ? nextLabels.indexOf(previous) : -1
-        adoptProject(loaded.state, loaded.savedAt, index >= 0 ? index : null)
+        adoptProject(loaded.state, loaded.savedAt, keptDownstreamBcm(loaded.state, match.id, index))
       })
     })
   }
   const selectScopeBcm = (index: number) => {
     if (!scopeMatched || !Number.isInteger(index) || index < 0 || index >= scopeBcmLabels.length) return
+    if (downstreamMenu && !visibleBcmOptions.some((option) => option.index === index)) return
     setScopeBcm(index)
   }
   const selection = {
-    catalog,
+    catalog: selectionCatalog,
     projectName: scopeProject,
     packageName: scopePackage,
-    bcmIndex: scopeBcm,
+    bcmIndex: selectedScopeBcm,
     bcmLabels: scopeBcmLabels,
+    bcmOptions: visibleBcmOptions,
     notice: selectionNotice,
     onProject: selectScopeProject,
     onPackage: selectScopePackage,
     onBcm: selectScopeBcm,
   }
   const layoutLabels = selectionNotice ? scopeBcmLabels : bcmLabelsFor(approved)
-  const scopeKey = `${approved.projectId}:${scopePackage}:${scopeBcm ?? "none"}`
+  const scopeKey = `${approved.projectId}:${scopePackage}:${selectedScopeBcm ?? "none"}`
+  const bridgeApproval = activeBcBridgeApproval(
+    approved.bcBridgeApprovals,
+    approved.projectId,
+    approved.info.packageName || "",
+    controlReference.bcmKey,
+  )
+  const bridgeWhen = bridgeApproval?.approvedAt ? new Date(bridgeApproval.approvedAt).toLocaleString() : ""
+  const bridgeStatus = bridgeApproval
+    ? `Approved BC Bridge${bridgeApproval.approvedByName ? ` · ${bridgeApproval.approvedByName}` : ""}${bridgeWhen ? ` · ${bridgeWhen}` : ""}`
+    : "Not Approved"
+  const bcmHidden = isBcmHidden(
+    approved.bcmVisibility,
+    approved.projectId,
+    approved.info.packageName || "",
+    controlReference.bcmKey,
+  )
+  const hiddenRow = (approved.bcmVisibility || []).find((row) => row.bcmKey === controlReference.bcmKey && row.hidden)
+  const hiddenWhen = hiddenRow?.hiddenAt ? new Date(hiddenRow.hiddenAt).toLocaleString() : ""
+  const visibilityStatus = bcmHidden
+    ? `Hidden from Casting & Survey${hiddenRow?.hiddenByName ? ` · ${hiddenRow.hiddenByName}` : ""}${hiddenWhen ? ` · ${hiddenWhen}` : ""}`
+    : "Visible in Casting & Survey"
+  const askBcBridge = (mode: "approve" | "revoke") => {
+    if (!auth.canApproveBcBridge) return
+    const preparationSaved = !projectHasUnsavedEdits(state, approved)
+    const ready = controlLineReadyForApproval({
+      nodeIds: controlReference.ids,
+      savedGroup: approved.controlLine?.byGroup?.[controlReference.bcmKey],
+      draftMatchesSaved: preparationSaved && !controlCamberPreview,
+      preparationSaved,
+    })
+    if (!ready.ok) {
+      setBcBridgeNote(ready.message || SAVE_BEFORE_BC_BRIDGE)
+      return
+    }
+    pendingBridge.current = {
+      bcmKey: controlReference.bcmKey,
+      bcmLabel: labels[controlGroupIndex] || controlReference.bcmKey,
+    }
+    setBcBridgeNote("")
+    setBcBridgePrompt(mode)
+  }
+  const confirmBcBridge = async () => {
+    const pending = pendingBridge.current
+    const mode = bcBridgePrompt
+    setBcBridgePrompt(null)
+    if (!pending || !mode || !approved.projectId) return
+    const result = await saveBcBridgeDecision(
+      mode === "approve" ? "approve-bc-bridge" : "revoke-bc-bridge",
+      approved.projectId,
+      pending.bcmKey,
+      pending.bcmLabel,
+    )
+    if (!result.ok) {
+      setBcBridgeNote(result.message)
+      return
+    }
+    const next = applySaved(result.record, freshState())
+    if (!next) {
+      setBcBridgeNote("The BC Bridge approval could not be opened.")
+      return
+    }
+    const saved = structuredClone(next)
+    savedAtRef.current = result.savedAt
+    approvedRef.current = saved
+    stateRef.current = structuredClone(saved)
+    setApproved(saved)
+    setState(structuredClone(saved))
+    persist(saved)
+    setBcBridgeNote("")
+    refreshBridgeScopes()
+    if (mode === "revoke") setScopeBcm(null)
+  }
+  const askVisibility = (mode: "hide" | "restore") => {
+    if (!auth.canSetBcmVisibility || !controlReference.bcmKey) return
+    pendingBridge.current = {
+      bcmKey: controlReference.bcmKey,
+      bcmLabel: labels[controlGroupIndex] || controlReference.bcmKey,
+    }
+    setBcBridgeNote("")
+    setVisibilityPrompt(mode)
+  }
+  const confirmVisibility = async () => {
+    const pending = pendingBridge.current
+    const mode = visibilityPrompt
+    setVisibilityPrompt(null)
+    if (!pending || !mode || !approved.projectId) return
+    const result = await saveBcmVisibility(
+      mode === "hide" ? "hide-bcm" : "restore-bcm",
+      approved.projectId,
+      pending.bcmKey,
+      pending.bcmLabel,
+    )
+    if (!result.ok) {
+      setBcBridgeNote(result.message)
+      return
+    }
+    const applyVisibility = (current: AppState) => ({ ...current, bcmVisibility: result.visibility })
+    const savedApproved = applyVisibility(approvedRef.current || approved)
+    const savedDraft = applyVisibility(stateRef.current || state)
+    approvedRef.current = savedApproved
+    stateRef.current = savedDraft
+    setApproved(savedApproved)
+    setState(savedDraft)
+    persist(savedApproved)
+    setBcBridgeNote("")
+    refreshBridgeScopes()
+    if (mode === "hide") {
+      const openKey = scopeBcm == null ? "" : bcmKeyForIndex(picture(approved).laid.piers, scopeBcm) || ""
+      if (openKey === pending.bcmKey) setScopeBcm(null)
+    }
+  }
   return (
     <div
       id="app"
@@ -1926,8 +2121,35 @@ export function GeometryApp() {
                 <span className={unsaved && tab === "control" ? "save-state unsaved" : "save-state"}>
                   {unsaved && tab === "control" ? "Unsaved changes" : "Saved"}
                 </span>
+                {auth.canApproveBcBridge && !bridgeApproval ? (
+                  <button type="button" className="bc-bridge-approve" onClick={() => askBcBridge("approve")}>
+                    Approve BC Bridge
+                  </button>
+                ) : null}
+                {auth.canApproveBcBridge && bridgeApproval ? (
+                  <button type="button" className="bc-bridge-cancel" onClick={() => askBcBridge("revoke")}>
+                    Cancel BC Approval
+                  </button>
+                ) : null}
+                <span className={bridgeApproval ? "bc-bridge-status approved" : "bc-bridge-status pending"}>
+                  {bridgeStatus}
+                </span>
+                {auth.canSetBcmVisibility ? (
+                  <button type="button" className="bcm-hide" onClick={() => askVisibility(bcmHidden ? "restore" : "hide")}>
+                    {bcmHidden ? "Restore to Casting & Survey" : "Hide from Casting & Survey"}
+                  </button>
+                ) : null}
+                <span className={bcmHidden ? "bcm-visibility hidden" : "bcm-visibility shown"}>{visibilityStatus}</span>
               </div>
-            ) : null}
+            ) : (
+              <div className="bc-bridge-bar">
+                <span className={bridgeApproval ? "bc-bridge-status approved" : "bc-bridge-status pending"}>
+                  {bridgeStatus}
+                </span>
+                <span className={bcmHidden ? "bcm-visibility hidden" : "bcm-visibility shown"}>{visibilityStatus}</span>
+              </div>
+            )}
+            {bcBridgeNote ? <p className="note">{bcBridgeNote}</p> : null}
           </div>
           <ControlLineGraph
             labels={controlTable.labels}
@@ -1987,6 +2209,44 @@ export function GeometryApp() {
           onSubmit={commitSurvey}
         />
       </section> : null}
+      {visibilityPrompt ? (
+        <div className="project-dialog-backdrop">
+          <div className="project-dialog" role="dialog" aria-label={visibilityPrompt === "hide" ? "Hide from Casting and Survey" : "Restore to Casting and Survey"}>
+            <h2>{visibilityPrompt === "hide" ? "Hide from Casting & Survey" : "Restore to Casting & Survey"}</h2>
+            <p>
+              {visibilityPrompt === "hide" ? "Hide" : "Restore"} Project {approved.info.projectName || "Untitled"}, Package{" "}
+              {approved.info.packageName || ""}, BCM {pendingBridge.current?.bcmLabel || ""}. Saved geometry, casting approvals, and surveys stay in place.
+            </p>
+            <div className="project-dialog-actions">
+              <button type="button" onClick={() => { void confirmVisibility() }}>
+                {visibilityPrompt === "hide" ? "Hide from Casting & Survey" : "Restore to Casting & Survey"}
+              </button>
+              <button type="button" onClick={() => setVisibilityPrompt(null)}>
+                Back
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {bcBridgePrompt ? (
+        <div className="project-dialog-backdrop">
+          <div className="project-dialog" role="dialog" aria-label={bcBridgePrompt === "approve" ? "Approve BC Bridge" : "Cancel BC Approval"}>
+            <h2>{bcBridgePrompt === "approve" ? "Approve BC Bridge" : "Cancel BC Approval"}</h2>
+            <p>
+              {bcBridgePrompt === "approve" ? "Approve" : "Cancel approval for"} Project {approved.info.projectName || "Untitled"}, Package{" "}
+              {approved.info.packageName || ""}, BCM {pendingBridge.current?.bcmLabel || ""}.
+            </p>
+            <div className="project-dialog-actions">
+              <button type="button" onClick={() => { void confirmBcBridge() }}>
+                {bcBridgePrompt === "approve" ? "Approve BC Bridge" : "Cancel BC Approval"}
+              </button>
+              <button type="button" onClick={() => setBcBridgePrompt(null)}>
+                Back
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
       <footer id="status" hidden={mainMenu === "geometry"} className={warn ? "warn" : undefined}>
         <span>{parts.join("  ·  ")}</span>
         {remoteNote ? <button type="button" onClick={() => {

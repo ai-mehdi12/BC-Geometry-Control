@@ -8,6 +8,8 @@ export type ProjectSelection = {
   packageName: string
   bcmIndex: number | null
   bcmLabels: string[]
+  /** Original pier-group indexes. Present when the dropdown hides unapproved BCMs. */
+  bcmOptions?: { index: number; label: string }[]
   notice: string | null
   onProject: (name: string) => void
   onPackage: (packageName: string) => void
@@ -15,12 +17,13 @@ export type ProjectSelection = {
 }
 
 export function SavedProjectFields({ idPrefix, selection }: { idPrefix: string; selection: ProjectSelection }) {
-  const { catalog, projectName, packageName, bcmIndex, bcmLabels, onProject, onPackage, onBcm } = selection
+  const { catalog, projectName, packageName, bcmIndex, bcmLabels, bcmOptions, onProject, onPackage, onBcm } = selection
   const names = projectNames(catalog)
   const packages = packagesFor(catalog, projectName)
   const projectValue = names.includes(projectName) ? projectName : ""
   const packageValue = packages.some((item) => item.packageName === packageName) ? packageName : ""
-  const bcmValue = bcmIndex != null && bcmIndex >= 0 && bcmIndex < bcmLabels.length ? String(bcmIndex) : ""
+  const options = bcmOptions ?? bcmLabels.map((label, index) => ({ index, label }))
+  const bcmValue = options.some((option) => option.index === bcmIndex) ? String(bcmIndex) : ""
   return (
     <>
       <label htmlFor={`${idPrefix}-project`}>Project</label>
@@ -42,12 +45,12 @@ export function SavedProjectFields({ idPrefix, selection }: { idPrefix: string; 
         className="view-nav"
         id={`${idPrefix}-group`}
         value={bcmValue}
-        disabled={!packageValue || !bcmLabels.length}
+        disabled={!packageValue || !options.length}
         onChange={(event) => { if (event.target.value !== "") onBcm(Number(event.target.value)) }}
       >
-        <option value="">{bcmLabels.length ? "Select a BCM" : "No BCM groups"}</option>
-        {bcmLabels.map((label, index) => (
-          <option key={`${label}:${index}`} value={String(index)}>{label}</option>
+        <option value="">{options.length ? "Select a BCM" : "No BCM groups"}</option>
+        {options.map((option) => (
+          <option key={`${option.label}:${option.index}`} value={String(option.index)}>{option.label}</option>
         ))}
       </select>
     </>

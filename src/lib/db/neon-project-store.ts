@@ -1,3 +1,5 @@
+import type { DownstreamScope } from "../bc-bridge-approval"
+import { normalizeBcmVisibility, type BcmVisibility } from "../bcm-visibility"
 import {
   blankProjectRecord,
   createProjectId,
@@ -159,7 +161,97 @@ export function createNeonProjectStore(databaseUrl = readDatabaseUrl()): Project
     async deleteProjectById(id: string) {
       await getSql()`DELETE FROM projects WHERE id = ${id}`
     },
+
+    async listDownstreamScopes() {
+      const rows = await getSql()`
+        SELECT scopes.project_id, scopes.project_name, scopes.package_name, scopes.bcm_key, scopes.source
+        FROM (
+          SELECT p.id AS project_id, p.project_name, p.package_name, a.bcm_key, 'approved' AS source
+          FROM bc_bridge_approvals a
+          INNER JOIN projects p ON p.id = a.project_id
+          WHERE a.status = 'approved'
+          UNION
+          SELECT p.id, p.project_name, p.package_name, c.bcm_key, 'legacy'
+          FROM casting_approvals c
+          INNER JOIN projects p ON p.id = c.project_id
+          UNION
+          SELECT p.id, p.project_name, p.package_name, s.bcm_key, 'legacy'
+          FROM survey_submissions s
+          INNER JOIN projects p ON p.id = s.project_id
+        ) scopes
+        WHERE NOT EXISTS (
+          SELECT 1 FROM bcm_downstream_visibility v
+          WHERE v.project_id = scopes.project_id
+            AND v.package_name = scopes.package_name
+            AND v.bcm_key = scopes.bcm_key
+            AND v.hidden = true
+        )
+      `
+      const scopes = new Map<string, DownstreamScope>()
+      for (const row of rows) {
+        const scope: DownstreamScope = {
+          projectId: String(row.project_id),
+          projectName: String(row.project_name),
+          packageName: String(row.package_name),
+          bcmKey: String(row.bcm_key),
+          source: row.source === "approved" ? "approved" : "legacy",
+        }
+        const key = `${scope.projectId}\u001f${scope.bcmKey}`
+        const current = scopes.get(key)
+        if (!current || scope.source === "approved") scopes.set(key, scope)
+      }
+      return [...scopes.values()]
+    },
+
+    async saveBcmVisibility(row: BcmVisibility) {
+      const sql = getSql()
+      const hiddenAt = row.hiddenAt ? new Date(row.hiddenAt).toISOString() : null
+      const restoredAt = row.restoredAt ? new Date(row.restoredAt).toISOString() : null
+      await sql`
+        INSERT INTO bcm_downstream_visibility (
+          id, project_id, package_name, bcm_key, bcm_label, hidden,
+          hidden_by, hidden_by_name, hidden_at, restored_by, restored_by_name, restored_at
+        )
+        VALUES (
+          ${row.id}, ${row.projectId}, ${row.packageName}, ${row.bcmKey}, ${row.bcmLabel}, ${row.hidden},
+          ${row.hiddenBy}, ${row.hiddenByName}, ${hiddenAt}, ${row.restoredBy}, ${row.restoredByName}, ${restoredAt}
+        )
+        ON CONFLICT (project_id, package_name, bcm_key) DO UPDATE SET
+          bcm_label = EXCLUDED.bcm_label,
+          hidden = EXCLUDED.hidden,
+          hidden_by = EXCLUDED.hidden_by,
+          hidden_by_name = EXCLUDED.hidden_by_name,
+          hidden_at = EXCLUDED.hidden_at,
+          restored_by = EXCLUDED.restored_by,
+          restored_by_name = EXCLUDED.restored_by_name,
+          restored_at = EXCLUDED.restored_at
+      `
+      const rows = await sql`
+        SELECT * FROM bcm_downstream_visibility WHERE project_id = ${row.projectId} ORDER BY hidden_at ASC
+      `
+      return { ok: true as const, visibility: visibilityFromRows(rows) }
+    },
   }
+}
+
+function visibilityFromRows(rows: Record<string, unknown>[]): BcmVisibility[] {
+  return normalizeBcmVisibility(
+    rows.map((row) => ({
+      id: String(row.id),
+      projectId: String(row.project_id),
+      projectName: "",
+      packageName: String(row.package_name),
+      bcmKey: String(row.bcm_key),
+      bcmLabel: String(row.bcm_label || ""),
+      hidden: Boolean(row.hidden),
+      hiddenBy: String(row.hidden_by || ""),
+      hiddenByName: String(row.hidden_by_name || ""),
+      hiddenAt: isoTimestampString(row.hidden_at),
+      restoredBy: String(row.restored_by || ""),
+      restoredByName: String(row.restored_by_name || ""),
+      restoredAt: isoTimestampString(row.restored_at),
+    })),
+  )
 }
 
 export const neonProjectStore = createNeonProjectStore()

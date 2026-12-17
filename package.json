@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --import tsx --test tests/geometry.test.ts tests/p1170.test.ts tests/apply.test.ts tests/deflection.test.ts tests/method-b.test.ts tests/bcm-gap.test.ts tests/control-line.test.ts tests/control-line-graph.test.ts tests/projects.test.ts tests/segment-plan-dxf.test.ts tests/casting-reference.test.ts tests/setting-out.test.ts tests/erection-sheet.test.ts tests/erection-error-graph.test.ts tests/erection-history-report.test.ts tests/survey-submission.test.ts tests/form-traveller.test.ts tests/casting-approval.test.ts tests/dwg.test.ts tests/project-scope.test.ts tests/segment-elevation.test.ts tests/navigation-persistence.test.ts tests/auth-home-navigation.test.ts tests/auth-password-policy.test.ts tests/auth-permissions.test.ts tests/auth-project-save-guard.test.ts tests/auth-users-store.test.ts tests/auth-api.test.ts tests/neon-sql.test.ts tests/neon-dev-guard.test.ts tests/migrate-sql.test.ts tests/json-import-plan.test.ts tests/json-import-validate.test.ts tests/persistence-mode.test.ts tests/neon-persistence-read.test.ts tests/neon-persistence-isolated.test.ts tests/persistence-guard.test.ts tests/session-token.test.ts tests/auth-session-store.test.ts tests/auth-login-rate-limit.test.ts",
+    "test": "node --import tsx --test tests/geometry.test.ts tests/p1170.test.ts tests/apply.test.ts tests/deflection.test.ts tests/method-b.test.ts tests/bcm-gap.test.ts tests/control-line.test.ts tests/control-line-graph.test.ts tests/projects.test.ts tests/segment-plan-dxf.test.ts tests/casting-reference.test.ts tests/setting-out.test.ts tests/erection-sheet.test.ts tests/erection-error-graph.test.ts tests/erection-history-report.test.ts tests/survey-submission.test.ts tests/form-traveller.test.ts tests/casting-approval.test.ts tests/dwg.test.ts tests/project-scope.test.ts tests/bc-bridge-approval.test.ts tests/bcm-visibility.test.ts tests/segment-elevation.test.ts tests/navigation-persistence.test.ts tests/auth-home-navigation.test.ts tests/auth-password-policy.test.ts tests/auth-permissions.test.ts tests/auth-project-save-guard.test.ts tests/auth-users-store.test.ts tests/auth-api.test.ts tests/neon-sql.test.ts tests/neon-dev-guard.test.ts tests/migrate-sql.test.ts tests/json-import-plan.test.ts tests/json-import-validate.test.ts tests/persistence-mode.test.ts tests/neon-persistence-read.test.ts tests/neon-persistence-isolated.test.ts tests/persistence-guard.test.ts tests/session-token.test.ts tests/auth-session-store.test.ts tests/auth-login-rate-limit.test.ts",
     "check:geometry": "tsc -p tsconfig.geometry.json --noEmit",
     "db:ping": "node --env-file=.env.local --import tsx scripts/verify-neon-connection.ts",
     "db:backup-json": "node --import tsx scripts/db-backup-json.ts",
@@ -18,7 +18,10 @@
     "db:cutover-prep": "node --env-file=.env.local --import tsx scripts/db-cutover-prep.ts",
     "db:inspect": "node --env-file=.env.local --import tsx scripts/db-inspect-neon.ts",
     "db:migrate:production": "node --import tsx scripts/db-migrate-production.ts",
-    "db:import-json:production": "node --import tsx scripts/db-import-json-production.ts"
+    "db:import-json:production": "node --import tsx scripts/db-import-json-production.ts",
+    "db:production:init": "node --import tsx scripts/db-production-init.ts",
+    "db:production:check": "node --import tsx scripts/check-production-env.ts",
+    "db:promote:neon": "node --import tsx scripts/db-promote-dev-to-production.ts"
   },
   "dependencies": {
     "@mlightcad/libredwg-web": "^0.7.10",

@@ -1,3 +1,5 @@
+import { normalizeBcBridgeApprovals, type BcBridgeApproval } from "../bc-bridge-approval"
+import { normalizeBcmVisibility, type BcmVisibility } from "../bcm-visibility"
 import { castingScopeKey, defaultCastingApprovals, type CastingApproval } from "../casting-approval"
 import { defaultFormTraveller, type FtRecord, type FtState } from "../form-traveller"
 import { defaultSurveyState, type SurveySnapshot, type SurveyState } from "../survey-submission"
@@ -35,7 +37,7 @@ export async function rebuildProjectRecordFromDb(
   const sql = createNeonSql(databaseUrl)
   if (!sql) return null
 
-  const [engineeringRows, uiRows, surveyGroups, surveySubmissions, surveyNodes, formTravellerNodes, formTravellerRecords, castingRows] = await Promise.all([
+  const [engineeringRows, uiRows, surveyGroups, surveySubmissions, surveyNodes, formTravellerNodes, formTravellerRecords, castingRows, bridgeRows, visibilityRows] = await Promise.all([
     sql`SELECT * FROM project_engineering WHERE project_id = ${projectId}`,
     sql`SELECT * FROM project_ui_selection WHERE project_id = ${projectId}`,
     sql`SELECT bcm_key, selected_node_id FROM survey_groups WHERE project_id = ${projectId}`,
@@ -44,6 +46,8 @@ export async function rebuildProjectRecordFromDb(
     sql`SELECT bcm_key, node_id, draft, approved_record_id FROM form_traveller_nodes WHERE project_id = ${projectId}`,
     sql`SELECT id, payload FROM form_traveller_records WHERE project_id = ${projectId}`,
     sql`SELECT * FROM casting_approvals WHERE project_id = ${projectId} ORDER BY revision ASC, approved_at ASC`,
+    sql`SELECT * FROM bc_bridge_approvals WHERE project_id = ${projectId} ORDER BY approved_at ASC`,
+    sql`SELECT * FROM bcm_downstream_visibility WHERE project_id = ${projectId} ORDER BY hidden_at ASC`,
   ])
   if (!engineeringRows.length) return null
   const engineering = engineeringRows[0] as EngineeringRow
@@ -88,6 +92,8 @@ export async function rebuildProjectRecordFromDb(
     surveys,
     formTraveller,
     castingApproval,
+    bcBridgeApprovals: rebuildBcBridgeApprovals(bridgeRows, engineering.info),
+    bcmVisibility: rebuildBcmVisibility(visibilityRows, engineering.info),
     applied: engineering.applied,
   }
 }
@@ -164,6 +170,48 @@ function rebuildFormTraveller(
   }
 
   return { group: groupIndex, byGroup }
+}
+
+function rebuildBcmVisibility(rows: Record<string, unknown>[], info: unknown): BcmVisibility[] {
+  const projectName = String((info as { projectName?: string } | null)?.projectName || "")
+  return normalizeBcmVisibility(
+    rows.map((row) => ({
+      id: String(row.id),
+      projectId: String(row.project_id),
+      projectName,
+      packageName: String(row.package_name),
+      bcmKey: String(row.bcm_key),
+      bcmLabel: String(row.bcm_label || ""),
+      hidden: Boolean(row.hidden),
+      hiddenBy: String(row.hidden_by || ""),
+      hiddenByName: String(row.hidden_by_name || ""),
+      hiddenAt: isoTimestampString(row.hidden_at),
+      restoredBy: String(row.restored_by || ""),
+      restoredByName: String(row.restored_by_name || ""),
+      restoredAt: isoTimestampString(row.restored_at),
+    })),
+  )
+}
+
+function rebuildBcBridgeApprovals(rows: Record<string, unknown>[], info: unknown): BcBridgeApproval[] {
+  const projectName = String((info as { projectName?: string } | null)?.projectName || "")
+  return normalizeBcBridgeApprovals(
+    rows.map((row) => ({
+      id: String(row.id),
+      projectId: String(row.project_id),
+      projectName,
+      packageName: String(row.package_name),
+      bcmKey: String(row.bcm_key),
+      bcmLabel: String(row.bcm_label || ""),
+      status: row.status,
+      approvedBy: String(row.approved_by || ""),
+      approvedByName: String(row.approved_by_name || ""),
+      approvedAt: isoTimestampString(row.approved_at),
+      revokedBy: String(row.revoked_by || ""),
+      revokedByName: String(row.revoked_by_name || ""),
+      revokedAt: isoTimestampString(row.revoked_at),
+    })),
+  )
 }
 
 function rebuildCastingApprovals(rows: Record<string, unknown>[]) {
