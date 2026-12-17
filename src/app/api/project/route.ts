@@ -11,6 +11,7 @@ import { forbidden, jsonResponse, unauthorized } from "@/lib/auth/http"
 import { readSessionToken, sessionUserFromRequest } from "@/lib/auth/request-auth"
 import type { SessionUser } from "@/lib/auth/types"
 import { methodBDeflectionReference } from "@/lib/construction-deflection"
+import { ftSequenceWriteBlock } from "@/lib/ft-segment-status"
 import { applySaved, bcmKeyForIndex, freshState, picture } from "@/lib/model"
 import { getProjectStore } from "@/lib/storage/get-stores"
 import { PersistenceUnavailableError } from "@/lib/storage/persistence-guard"
@@ -168,6 +169,12 @@ export async function POST(request: Request) {
     const next = withStoredBcmVisibility(previous, withStoredBcBridgeApprovals(previous, record)) as SavedProjectRecord
     const downstream = downstreamWriteBlock(previous, next)
     if (downstream) return forbidden(downstream)
+    const previousState = previous ? applySaved(previous, freshState()) : null
+    const nextState = applySaved(next, freshState())
+    if (previousState && nextState) {
+      const sequence = ftSequenceWriteBlock(previousState, nextState)
+      if (sequence) return forbidden(sequence)
+    }
     const allowed = authorizeProjectMutation(actor, { previous, next })
     if (!allowed.ok) return allowed.status === 401 ? unauthorized(allowed.message) : forbidden(allowed.message)
     const saved = next?.projectId ? await store.saveProjectById(next) : await store.writeSharedRecord(next)

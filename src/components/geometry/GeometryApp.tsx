@@ -5,6 +5,7 @@ import { drawPlan, drawProfile, drawSegmentPlan, drawSpanPlan, drawSpanProfile }
 import { importDxf } from "@/lib/geometry/dxf"
 import { importDwg } from "@/lib/geometry/dwg"
 import { controlLayoutForGroup } from "@/lib/control-layout"
+import { ftSequenceWriteBlock } from "@/lib/ft-segment-status"
 import { readReferences, referenceAssignmentErrors, remapReferencesAfterDelete, SEGMENT_TABLE_COLUMNS } from "@/lib/geometry/casting-reference"
 import { displayedFinalLabel, groupEndGap, methodBLocalX, nodeStorageId } from "@/lib/geometry/method-b"
 import { bcmFrame } from "@/lib/geometry/segment"
@@ -864,6 +865,8 @@ export function GeometryApp() {
     const blocked = formTravellerChangeBlocked(stored.castingApproval, stored.projectId, stored.info.packageName || "", stored.formTraveller, formTraveller)
     if (blocked) return { ok: false, message: blocked }
     const approvedNext = { ...stored, formTraveller }
+    const sequence = ftSequenceWriteBlock(stored, approvedNext)
+    if (sequence) return { ok: false, message: sequence }
     const published = await publishApproved(approvedNext)
     if (!published.ok) return { ok: false, message: published.message }
     savedAtRef.current = published.savedAt
@@ -892,6 +895,8 @@ export function GeometryApp() {
     const surveys = cancelSurveysForNodes(stored.surveys, cancelledNodes, auth.user?.role ?? null)
     const draftSurveys = cancelSurveysForNodes(draft.surveys, cancelledNodes, auth.user?.role ?? null)
     const approvedNext = { ...stored, castingApproval, surveys }
+    const sequence = ftSequenceWriteBlock(stored, approvedNext)
+    if (sequence) return { ok: false as const, message: sequence, state: null }
     const blockedCasting = downstreamWriteBlock(stored, approvedNext)
     if (blockedCasting) return { ok: false as const, message: blockedCasting, state: null }
     const published = await publishApproved(approvedNext)

@@ -35,11 +35,12 @@ import {
   type FtState,
   type FtTriple,
 } from "@/lib/form-traveller"
+import { ftSegmentStatusList, type FtSegmentStatus } from "@/lib/ft-segment-status"
 import { useAuth } from "@/components/auth/AuthProvider"
 import { guardExport } from "@/lib/auth/export-guard"
 import { fmt, picture, readNumber, type AppState } from "@/lib/model"
 import { approvedAdjustmentMm, approvedCamberByNode, buildSettingOutTable, type SettingOutNode } from "@/lib/setting-out"
-import { chosenErectionRecords, erectionRecords, latestNodeErectionRecord, normalizeSurveys, surveyGlobalFromSnapshot, surveySnapshotForRecord, surveyTargetGlobalXY } from "@/lib/survey-submission"
+import { chosenErectionRecords, erectionRecords, latestNodeErectionRecord, normalizeSurveys, segmentSurveyDate, surveyGlobalFromSnapshot, surveySnapshotForRecord, surveyTargetGlobalXY } from "@/lib/survey-submission"
 import { SavedProjectFields, type ProjectSelection } from "./SavedProjectFields"
 
 const SIDES = ["west", "center", "east"] as const
@@ -187,6 +188,15 @@ function FittedFormSheet(props: ComponentProps<typeof FormSettingSheet>) {
   )
 }
 
+function SegmentLockIcon() {
+  return (
+    <svg className="ft-lock" viewBox="0 0 16 16" aria-hidden="true">
+      <rect x="3.2" y="7" width="9.6" height="6.2" rx="1.2" fill="none" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M5.3 7V5.1a2.7 2.7 0 0 1 5.4 0V7" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  )
+}
+
 export function FormTravellerPanel({
   state,
   approved,
@@ -225,7 +235,21 @@ export function FormTravellerPanel({
     station: Number(packed.layout.joints[index]?.station),
   }))
   const group = stored.byGroup[packed.key]
-  const nextId = sequence.some((node) => node.id === group?.selectedNextId) ? group?.selectedNextId || "" : sequence[1]?.id || sequence[0]?.id || ""
+  const savedSurveys = normalizeSurveys(approved.surveys).byGroup[packed.key]
+  const segmentStatuses = ftSegmentStatusList({
+    ids: packed.ids,
+    references: approvedView.group.references,
+    castingApprovedIds: new Set(packed.ids.filter((id) => activeCastingApproval(castingApprovalsFor(approved.castingApproval, approved.projectId, approved.info.packageName || "", packed.key, id)))),
+    surveyedIds: new Set(packed.ids.filter((id) => savedSurveys?.nodes[id]?.approved)),
+  })
+  const statusById = new Map(segmentStatuses.map((row) => [row.id, row.status]))
+  const segmentStatus = (id: string): FtSegmentStatus => statusById.get(id) || "Not Cast"
+  const storedNextId = sequence.some((node) => node.id === group?.selectedNextId) ? group?.selectedNextId || "" : sequence[1]?.id || sequence[0]?.id || ""
+  const nextId = segmentStatus(storedNextId) === "Not Cast"
+    ? sequence.find((node) => segmentStatus(node.id) !== "Not Cast")?.id || ""
+    : storedNextId
+  const selectedStatus: FtSegmentStatus = segmentStatus(nextId)
+  const sequenceLocked = selectedStatus === "Not Cast" || selectedStatus === "Cast"
   const nextIndex = Math.max(0, sequence.findIndex((node) => node.id === nextId))
   const predecessor = cantileverPredecessor(sequence, packed.layout.piers, nextId)
   const selfReferenced = isSelfReferencedNode(approvedView.group.references, nextId)
@@ -302,7 +326,7 @@ export function FormTravellerPanel({
   const sheetSegment = frozen?.segment || sequence[nextIndex]?.label || ""
   const sheetPier = frozen?.pier || formSettingPierHeading(sheetSegment)
   const locked = Boolean(activeApproval)
-  const inputsLocked = locked || !showEngineeringActions
+  const inputsLocked = locked || !showEngineeringActions || sequenceLocked
   const workflow = castingWorkflow({ saved: Boolean(saved), unsaved, records: approvalRecords })
   const gate = castingApprovalGate({ record: saved, unsaved, saving: phase === "saving", records: approvalRecords, selfReferenced })
   const shownSettingGlobal = ftSettingOutGlobal(nextSettingNode)
@@ -337,6 +361,10 @@ export function FormTravellerPanel({
   }
   const historyErrorZ = sideTriple(history?.errorZ)
   const replace = (next: FtState) => onState({ ...state, formTraveller: next })
+  const chooseSegment = (id: string) => {
+    if (segmentStatus(id) === "Not Cast") return
+    replace(selectFormTravellerNode(stored, packed.key, id))
+  }
   const writeDraft = (patch: Partial<FtDraft>) => {
     if (inputsLocked) return
     const base = correctionsRef.current ?? corrections
@@ -355,7 +383,7 @@ export function FormTravellerPanel({
     setMessage("")
   }
   const apply = async () => {
-    if (phase === "saving" || locked) return
+    if (phase === "saving" || locked || sequenceLocked) return
     const result = approveFormTraveller({
       state: stored,
       projectId: approved.projectId,
@@ -392,7 +420,7 @@ export function FormTravellerPanel({
     setMessage("F/T setting saved.")
   }
   const confirmApprove = async () => {
-    if (!saved || approvalBusy.current || locked) return
+    if (!saved || approvalBusy.current || locked || sequenceLocked) return
     const ready = castingApprovalGate({ record: saved, unsaved, saving: phase === "saving", records: approvalRecords, selfReferenced })
     if (!ready.ok) {
       setMessage(ready.message)
@@ -538,13 +566,66 @@ export function FormTravellerPanel({
           <SavedProjectFields idPrefix="ft" selection={selection} />
           {selection.notice ? <p className="note">{selection.notice}</p> : <>
           <label htmlFor="ft-next">Next Segment Joint [N+1]</label>
-          <select className="view-nav" id="ft-next" value={nextId} onChange={(event) => replace(selectFormTravellerNode(stored, packed.key, event.target.value))}>
-            {sequence.map((node) => <option key={node.id} value={node.id}>{node.label}</option>)}
+          <select className="view-nav" id="ft-next" value={nextId} onChange={(event) => chooseSegment(event.target.value)}>
+            {sequence.map((node) => {
+              const unavailable = segmentStatus(node.id) === "Not Cast"
+              return <option key={node.id} value={node.id} disabled={unavailable}>{unavailable ? `🔒 ${node.label}` : node.label}</option>
+            })}
           </select>
+          <h2 className="survey-list-title">Segment Status</h2>
+          <div className="survey-node-head ft-segment-head">
+            <span>Segment</span>
+            <span>Status</span>
+            <span>Survey Date</span>
+          </div>
+          <div className="survey-node-list ft-segment-list" role="listbox" aria-label="Segment status">
+            {sequence.map((node) => {
+              const status = segmentStatus(node.id)
+              const unavailable = status === "Not Cast"
+              const tone = status === "Waiting" ? "waiting" : status === "Ready" ? "ready" : status === "Cast" ? "cast" : "not-cast"
+              const date = status === "Cast" ? segmentSurveyDate(savedSurveys?.nodes[node.id], "Cast") : ""
+              const className = `survey-status-${tone}${node.id === nextId ? " active" : ""}${unavailable ? " ft-segment-locked" : ""}`
+              const cells = (
+                <>
+                  <span>{node.label || node.id}</span>
+                  <span className="survey-status-pill">{unavailable ? <SegmentLockIcon /> : null}{status}</span>
+                  <span>{date || "—"}</span>
+                </>
+              )
+              if (unavailable) {
+                return (
+                  <div
+                    key={node.id}
+                    role="option"
+                    aria-disabled="true"
+                    aria-selected={false}
+                    aria-label={`${node.label || node.id}, Not Cast, unavailable`}
+                    className={className}
+                  >
+                    {cells}
+                  </div>
+                )
+              }
+              return (
+                <button
+                  key={node.id}
+                  type="button"
+                  role="option"
+                  aria-selected={node.id === nextId}
+                  className={className}
+                  onClick={() => chooseSegment(node.id)}
+                >
+                  {cells}
+                </button>
+              )
+            })}
+          </div>
           {selfReferenced ? <p className="note">Initial reference node — no preceding segment joint.</p> : null}
+          {selectedStatus === "Not Cast" ? <p className="note">This segment stays Not Cast until the preceding segment on the same side has a submitted survey.</p> : null}
+          {selectedStatus === "Cast" ? <p className="note">This segment is Cast. The approved F/T setting and survey stay unchanged.</p> : null}
           {showEngineeringActions ? (
             <>
-              <button type="button" className="ft-apply" onClick={() => { void apply() }} disabled={phase === "saving" || Boolean(activeApproval)}>{phase === "saving" ? "Saving..." : "Apply"}</button>
+              <button type="button" className="ft-apply" onClick={() => { void apply() }} disabled={phase === "saving" || Boolean(activeApproval) || sequenceLocked}>{phase === "saving" ? "Saving..." : "Apply"}</button>
               <span className={unsaved ? "save-state unsaved" : "save-state"}>{unsaved ? "Unsaved changes" : "Saved"}</span>
             </>
           ) : null}
@@ -716,8 +797,8 @@ export function FormTravellerPanel({
           </table>
           {showEngineeringActions ? (
             <div className="ft-actions">
-              <button type="button" className="ft-approve" disabled={!canApproveCasting || !gate.ok || approvalPhase !== "idle"} onClick={() => { setConfirmSurvey(false); setDialog("approve") }}>Approve for Casting</button>
-              <button type="button" className="ft-cancel" disabled={!canCancelCasting || !activeApproval || approvalPhase !== "idle"} onClick={() => { setReason(""); setDialog("cancel") }}>Cancel Approval</button>
+              <button type="button" className="ft-approve" disabled={!canApproveCasting || !gate.ok || approvalPhase !== "idle" || sequenceLocked} onClick={() => { setConfirmSurvey(false); setDialog("approve") }}>Approve for Casting</button>
+              <button type="button" className="ft-cancel" disabled={!canCancelCasting || !activeApproval || approvalPhase !== "idle" || selectedStatus === "Cast"} onClick={() => { setReason(""); setDialog("cancel") }}>Cancel Approval</button>
               {showEngineeringExports ? (
                 <button type="button" className="ft-export" disabled={!canExport("ft-casting-pdf") || !activeApproval || approvalPhase !== "idle"} onClick={() => { void exportPdf() }}>{approvalPhase === "exporting" ? "Exporting..." : "Export PDF"}</button>
               ) : null}
