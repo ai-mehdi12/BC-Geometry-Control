@@ -3138,6 +3138,8 @@ body {
 
 .survey-meta input[readonly] { background: #F8FBFE; }
 
+#sv-date::-webkit-calendar-picker-indicator { display: none; }
+
 .survey-girder-wrap {
   flex: 1 1 auto;
   min-height: 0;

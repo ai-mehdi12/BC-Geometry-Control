@@ -16,6 +16,7 @@ import {
   pasteSurveyCoordinates,
   segmentSurveyDate,
   segmentSurveyStatus,
+  surveySubmissionDay,
   SURVEY_LOCKED_MESSAGE,
   submitNodeSurvey,
   surveyCancellationAuthorized,
@@ -83,6 +84,23 @@ test("survey targets use Setting Out global X and Y for West Center and East", (
   assert.equal(targets.east.y, 4)
   assert.equal(surveyTargetGlobalReady(settingOut().nodes[0]), true)
   assert.equal(surveyTargetGlobalReady(undefined), false)
+})
+
+test("a submitted survey stores the calendar day of the submission", () => {
+  const submitted = submitNodeSurvey({
+    surveys: writeSurveyDraft({ group: 0, byGroup: {} }, "P2::P3", "bcm#0", { ...draftFor("1", 25), surveyedOn: "2026-05-12" }),
+    bcmKey: "P2::P3",
+    nodeId: "bcm#0",
+    nodeLabel: "P2-M00",
+    stageName: "After Prestressing",
+    controlLineMm: 10,
+    settingOutZ: { center: 25, east: 25, west: 25 },
+    settingOutY: { center: 0, east: 4, west: -4 },
+    submittedAt: "2026-12-17T07:30:00.000Z",
+  })
+  assert.equal(submitted.ok, true)
+  if (!submitted.ok) return
+  assert.equal(submitted.surveys.byGroup["P2::P3"].nodes["bcm#0"].approved?.surveyedOn, surveySubmissionDay("2026-12-17T07:30:00.000Z"))
 })
 
 test("each node keeps its own stage, measurements, and draft", () => {
@@ -171,7 +189,7 @@ test("submission fixes the stage target and a later control line does not move i
   assert.equal(sheet.nodes[0].errorZ.center, (25.012 - 25.01) * 1000)
   assert.equal(sheet.nodes[0].errorY.west, (-4.2 - -4.25) * 1000)
   assert.equal(sheet.nodes[0].temperatureC, 26.5)
-  assert.equal(sheet.nodes[0].surveyedOn, "2026-11-17")
+  assert.equal(sheet.nodes[0].surveyedOn, surveySubmissionDay("2026-11-17T00:00:00.000Z"))
   assert.equal(sheet.nodes[1].controlLineMm, null)
   assert.equal(sheet.nodes[1].surveyZ.center, null)
   const blocked = submitNodeSurvey({
@@ -388,7 +406,7 @@ test("stage target uses the camber-free base once and stays fixed after submissi
   assert.equal(record?.targetZ.west, 28.181)
   assert.equal(record?.targetY.west, -4.25)
   assert.equal(record?.west.z, 28.2)
-  assert.equal(record?.surveyedOn, "2026-11-17")
+  assert.equal(record?.surveyedOn, surveySubmissionDay("2026-11-18T01:00:00.000Z"))
   assert.equal(record?.temperatureC, 26.5)
   assert.ok(record?.id)
   const sheet = buildErectionSheet({
@@ -422,7 +440,7 @@ test("stage target uses the camber-free base once and stays fixed after submissi
   assert.ok((node.errorZ.center || 0) > 0)
   assert.equal(node.errorY.west, ((node.surveyY.west || 0) - (node.targetY.west || 0)) * 1000)
   assert.equal(node.temperatureC, 26.5)
-  assert.equal(node.surveyedOn, "2026-11-17")
+  assert.equal(node.surveyedOn, surveySubmissionDay("2026-11-18T01:00:00.000Z"))
   assert.equal(node.stageName, "CS101_PierTable_Complete")
   assert.equal(sheet.nodes[1].controlLineMm, null)
   assert.equal(sheet.nodes[1].targetZ.center, null)
@@ -447,7 +465,7 @@ test("stage target uses the camber-free base once and stays fixed after submissi
   const kept = submitted.surveys.byGroup["P684::P687"].nodes["bcm#0"]
   assert.equal(kept.history.length, 0)
   assert.equal(kept.approved?.controlLineMm, 4)
-  assert.equal(kept.approved?.surveyedOn, "2026-11-17")
+  assert.equal(kept.approved?.surveyedOn, surveySubmissionDay("2026-11-18T01:00:00.000Z"))
   assert.equal(kept.approved?.temperatureC, 26.5)
   assert.equal(kept.approved?.targetZ.center, 28.181)
   assert.equal(kept.approved?.checkedBy, "")
@@ -562,7 +580,7 @@ test("a later submission is rejected and the stored casting approval stays in pl
   assert.equal(second.ok, false)
   const node = first.surveys.byGroup["P684::P687"].nodes["bcm#0"]
   assert.equal(node.history.length, 0)
-  assert.equal(node.approved?.surveyedOn, "2026-11-17")
+  assert.equal(node.approved?.surveyedOn, surveySubmissionDay("2026-11-20T00:00:00.000Z"))
   assert.equal(node.approved?.stageId, "1")
   assert.equal(node.approved?.stageName, "CS3011_Seg01_FT-S Setting")
   assert.equal(node.approved?.castingApprovalId, "approval-a")

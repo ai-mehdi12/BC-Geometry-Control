@@ -361,7 +361,16 @@ export function segmentSurveyStatus(record: NodeSurvey | undefined, castingAppro
   return "Not Cast"
 }
 
-/** Survey Date entered on the latest saved record. Not Cast and Ready have none. */
+/** Local calendar day for a survey submission. An explicit timestamp uses that instant; otherwise the day is now. */
+export function surveySubmissionDay(submittedAt?: string) {
+  const parsed = submittedAt ? Date.parse(submittedAt) : Date.now()
+  const instant = new Date(Number.isFinite(parsed) ? parsed : Date.now())
+  const month = String(instant.getMonth() + 1).padStart(2, "0")
+  const day = String(instant.getDate()).padStart(2, "0")
+  return `${instant.getFullYear()}-${month}-${day}`
+}
+
+/** Survey Date stored on the submitted record. Not Cast and Ready have none. */
 export function segmentSurveyDate(record: NodeSurvey | undefined, status: SegmentSurveyStatus) {
   if (status !== "Cast") return ""
   return String(record?.approved?.surveyedOn || "").trim()
@@ -604,9 +613,11 @@ export function submitNodeSurvey(input: {
     return { ok: false, message: `Target local Y is not available for ${label}. Assign an approved First reference before submitting.` }
   }
   const submittedAt = input.submittedAt || new Date().toISOString()
+  const surveyedOn = surveySubmissionDay(submittedAt)
   const taken = new Set<string>()
   const snapshot: SurveySnapshot = {
     ...copyDraft(draft),
+    surveyedOn,
     checkedBy: personName(draft.checkedBy),
     approvedBy: personName(draft.approvedBy),
     reviewedBy: personName(draft.reviewedBy),

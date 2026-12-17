@@ -30,6 +30,7 @@ import {
   segmentSurveyStatus,
   cancelNodeSurvey,
   submitNodeSurvey,
+  surveySubmissionDay,
   surveyTargetGlobalReady,
   surveyTargetGlobalXY,
   targetStageControlLineMm,
@@ -536,7 +537,15 @@ export function SurveySubmissionPanel({
                   <label className="span" htmlFor="sv-survey-stage"><span>Target Stage</span><input id="sv-survey-stage" readOnly title={stageLabel} value={stageLabel} /></label>
                   <label htmlFor="sv-date">
                     <span>Survey Date</span>
-                    <input id="sv-date" type="date" readOnly={surveyLocked} disabled={surveyLocked} value={draft.surveyedOn} onChange={(event) => saveDraft({ ...draft, surveyedOn: event.target.value })} />
+                    <input
+                      id="sv-date"
+                      type="date"
+                      readOnly
+                      disabled={surveyLocked}
+                      value={submitted ? draft.surveyedOn : surveySubmissionDay()}
+                      onChange={(event) => { event.currentTarget.value = submitted ? draft.surveyedOn : surveySubmissionDay() }}
+                      onKeyDown={(event) => event.preventDefault()}
+                    />
                   </label>
                   <label htmlFor="sv-temp">
                     <span>Temperature (°C)</span>
