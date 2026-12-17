@@ -116,7 +116,7 @@ test("the selected submitted record supplies the history rows", () => {
   assert.match(labels, /CS101_PierTable_Complete — 2026-11-18 07:08:16/)
 })
 
-test("F/T tables read Setting Out global X/Y and keep lateral site corrections", () => {
+test("F/T tables read Setting Out global X/Y and site adjustment does not move them", () => {
   const node = {
     id: "n",
     label: "M01",
@@ -136,8 +136,9 @@ test("F/T tables read Setting Out global X/Y and keep lateral site corrections",
   const global = ftSettingOutGlobal(node)
   assert.equal(global.x.center, 100)
   assert.equal(global.y.east, 200)
-  const targetY = ftDisplayTargetGlobalY(global.y, { west: 0, center: -2, east: 3 })
-  assert.equal(targetY.center, 199.998)
+  const targetY = ftDisplayTargetGlobalY(global.y)
+  assert.equal(targetY.center, 200)
+  assert.equal(targetY.east, 200)
   const survey = surveyGlobalFromSnapshot({
     id: "r",
     projectId: "",
@@ -219,7 +220,8 @@ test("Apply stores only the F/T snapshot and leaves a saved target unchanged", (
   assert.equal(approved.record.surveyStageId, "")
   assert.equal(approved.record.targetZ.center, 25.248)
   assert.equal(approved.record.targetZ.east, null)
-  assert.equal(approved.record.targetY.center, -0.002)
+  assert.equal(approved.record.siteY.center, -2)
+  assert.equal(approved.record.targetY.center, 0)
   assert.equal(approved.record.targetY.west, -4.25)
   const other = approveFormTraveller({
     ...{
@@ -347,7 +349,8 @@ test("a self-referenced node is saved without a previous joint or survey", () =>
   assert.equal(approved.record.surveyStageId, "3")
   assert.equal(approved.record.surveyStageName, "CS3011_Seg01_FT-S Setting")
   assert.equal(approved.record.targetZ.center, 25.248)
-  assert.equal(approved.record.targetY.west, -4.253)
+  assert.equal(approved.record.siteY.west, -3)
+  assert.equal(approved.record.targetY.west, -4.25)
   assert.equal(approved.state.byGroup["P684::P687"].nodes.m01.approved?.surveyRecordId, "survey-kept")
   const dependent = approveFormTraveller({
     state: defaultFormTraveller(),

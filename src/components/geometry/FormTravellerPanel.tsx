@@ -15,7 +15,6 @@ import { methodBDeflectionReference } from "@/lib/construction-deflection"
 import { controlLayoutForGroup } from "@/lib/control-layout"
 import { buildErectionSheet, erectionErrorMm } from "@/lib/erection-sheet"
 import { FormSettingSheet } from "@/components/geometry/FormSettingSheet"
-import { FormTravellerFigure } from "@/components/geometry/FormTravellerFigure"
 import { formSettingDate, formSettingPierHeading, formSettingSheetTargetTable } from "@/lib/form-setting-sheet"
 import {
   approveFormTraveller,
@@ -26,7 +25,6 @@ import {
   ftDisplayTargetGlobalX,
   ftDisplayTargetGlobalY,
   ftSettingOutGlobal,
-  ftTargetTripleY,
   ftTargetTripleZ,
   normalizeFormTraveller,
   selectFormTravellerNode,
@@ -109,45 +107,6 @@ function CorrectionInput({ value, disabled, onValue }: { value: number | null; d
         setText(null)
       }}
     />
-  )
-}
-
-function FittedTravellerDrawing({ existingLabel, nextLabel }: { existingLabel: string; nextLabel: string }) {
-  const host = useRef<HTMLDivElement>(null)
-  const frame = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => {
-    const hostEl = host.current
-    const frameEl = frame.current
-    if (!hostEl || !frameEl) return
-    const apply = () => {
-      const stacked = window.matchMedia("(max-width: 860px)").matches
-      frameEl.style.width = ""
-      frameEl.style.maxWidth = ""
-      if (stacked) {
-        frameEl.style.width = "100%"
-        return
-      }
-      const hostW = hostEl.clientWidth
-      if (hostW <= 0) return
-      frameEl.style.width = `${Math.max(0, Math.floor(hostW))}px`
-      frameEl.style.maxWidth = "100%"
-    }
-    apply()
-    const observer = new ResizeObserver(apply)
-    observer.observe(hostEl)
-    const img = frameEl.querySelector("img")
-    img?.addEventListener("load", apply)
-    return () => {
-      observer.disconnect()
-      img?.removeEventListener("load", apply)
-    }
-  }, [existingLabel, nextLabel])
-  return (
-    <div className="ft-preview-drawing" ref={host} aria-label="Form traveller illustration">
-      <div className="ft-preview-drawing-frame" ref={frame}>
-        <FormTravellerFigure existingLabel={existingLabel} nextLabel={nextLabel} />
-      </div>
-    </div>
   )
 }
 
@@ -302,7 +261,7 @@ export function FormTravellerPanel({
   }
   correctionsRef.current = corrections
   const previewZ = ftTargetTripleZ(setting.z, corrections.siteZ, corrections.wetConcreteZ)
-  const previewY = ftTargetTripleY(setting.y, corrections.siteY)
+  const previewY = { west: setting.y.west, center: setting.y.center, east: setting.y.east }
   const correctionsDirty = !saved || !sameTriple(corrections.siteZ, saved.siteZ) || !sameTriple(corrections.siteY, saved.siteY) || !sameTriple(corrections.wetConcreteZ, saved.wetConcreteZ)
   const targetZ = saved && !correctionsDirty ? saved.targetZ : previewZ
   const targetY = saved && !correctionsDirty ? saved.targetY : previewY
@@ -332,11 +291,10 @@ export function FormTravellerPanel({
   const shownSettingGlobal = ftSettingOutGlobal(nextSettingNode)
   const shownSettingZ = activeApproval?.settingOutZ || setting.z
   const shownSiteZ = activeApproval?.siteZ || corrections.siteZ
-  const shownSiteY = activeApproval?.siteY || corrections.siteY
   const shownWetZ = activeApproval?.wetConcreteZ || corrections.wetConcreteZ
   const shownTargetZ = activeApproval?.targetZ || targetZ
   const shownTargetGlobalX = ftDisplayTargetGlobalX(settingGlobal.x)
-  const shownTargetGlobalY = ftDisplayTargetGlobalY(settingGlobal.y, shownSiteY)
+  const shownTargetGlobalY = ftDisplayTargetGlobalY(settingGlobal.y)
   const previewSheetCoords = formSettingSheetTargetTable({
     globalX: shownTargetGlobalX,
     globalY: shownTargetGlobalY,
@@ -450,7 +408,7 @@ export function FormTravellerPanel({
         segment: sequence[nextIndex]?.label || "",
         ...formSettingSheetTargetTable({
           globalX: ftDisplayTargetGlobalX(settingGlobal.x),
-          globalY: ftDisplayTargetGlobalY(settingGlobal.y, saved.siteY),
+          globalY: ftDisplayTargetGlobalY(settingGlobal.y),
           targetZ: saved.targetZ,
         }),
       },
@@ -756,17 +714,7 @@ export function FormTravellerPanel({
                 {SIDES.map((side) => <td key={side}>{show(shownSettingZ[side], 4)}</td>)}
               </tr>
               <tr className="ft-edit">
-                <th className="ft-item" rowSpan={3}>Site Adjustment</th>
-                <td>X</td>
-                <td>mm</td>
-                {SIDES.map((side) => <td key={side} />)}
-              </tr>
-              <tr className="ft-edit">
-                <td>Y</td>
-                <td>mm</td>
-                {SIDES.map((side) => <td key={side}><CorrectionInput key={`${nextId}-siteY-${side}`} disabled={inputsLocked} value={shownSiteY[side]} onValue={(value) => writeDraft({ siteY: { ...shownSiteY, [side]: value } })} /></td>)}
-              </tr>
-              <tr className="ft-edit">
+                <th className="ft-item">Site Adjustment</th>
                 <td>Z</td>
                 <td>mm</td>
                 {SIDES.map((side) => <td key={side}><CorrectionInput key={`${nextId}-siteZ-${side}`} disabled={inputsLocked} value={shownSiteZ[side]} onValue={(value) => writeDraft({ siteZ: { ...shownSiteZ, [side]: value } })} /></td>)}
@@ -810,10 +758,6 @@ export function FormTravellerPanel({
         </section>
       </div>}
       {selection.notice ? null : <div className="ft-preview">
-        <FittedTravellerDrawing
-          existingLabel={selfReferenced ? "" : sequence.find((node) => node.id === existingId)?.label || ""}
-          nextLabel={nextId ? sequence[nextIndex]?.label || "" : ""}
-        />
         <FittedFormSheet
           pier={sheetPier}
           segment={sheetSegment}

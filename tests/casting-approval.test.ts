@@ -227,7 +227,8 @@ test("approval history reloads with the project and a geometry apply leaves it i
   const restored = castingApprovalsFor(loaded?.castingApproval, "VIA06", "P684_P687", "P684::P687", "m01")
   assert.equal(restored[0]?.status, "approved")
   assert.equal(restored[0]?.targetZ.center, 25.248)
-  assert.equal(restored[0]?.targetY.west, -4.253)
+  assert.equal(restored[0]?.targetY.west, -4.25)
+  assert.equal(restored[0]?.siteY.west, -3)
   const legacy = applySaved({ projectId: "prj", horizontal: freshState().horizontal, vertical: freshState().vertical }, freshState())
   assert.deepEqual(legacy?.castingApproval, defaultCastingApprovals())
   assert.deepEqual(normalizeCastingApprovals(undefined), defaultCastingApprovals())
@@ -271,7 +272,7 @@ test("the casting PDF prints the frozen form setting coordinate sheet", () => {
   assert.match(approvedPdf, /2026-11-20/)
   assert.match(approvedPdf, /55\.0000/)
   assert.match(approvedPdf, /25\.2480/)
-  assert.match(approvedPdf, /-4\.2530/)
+  assert.match(approvedPdf, /-4\.2500/)
   assert.match(approvedPdf, /NEW CAST - P2-S00/)
   assert.match(approvedPdf, /West/)
   assert.match(approvedPdf, /Center/)
@@ -485,10 +486,7 @@ test("a self-referenced node approves without a previous survey and a dependent 
 test("approved form setting A/B/C coordinates match the exported PDF global table", () => {
   const record = savedRecord()
   const globalX: FtTriple = { west: 505502.968, center: 505506.709, east: 505510.455 }
-  const globalY: FtTriple = ftDisplayTargetGlobalY(
-    { west: 1588939.898, center: 1588941.9, east: 1588943.902 },
-    record.siteY,
-  )
+  const globalY: FtTriple = ftDisplayTargetGlobalY({ west: 1588939.898, center: 1588941.9, east: 1588943.902 })
   const table = formSettingSheetTargetTable({ globalX: ftDisplayTargetGlobalX(globalX), globalY, targetZ: record.targetZ })
   const sheet = {
     pier: formSettingPierHeading("P3"),

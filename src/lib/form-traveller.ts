@@ -141,12 +141,9 @@ export function ftDisplayTargetGlobalX(globalX: FtTriple): FtTriple {
   return { west: globalX.west, center: globalX.center, east: globalX.east }
 }
 
-/**
- * On-screen global target Y adds the same millimetre site correction used for lateral Y targets.
- * Stored F/T records still keep setting-out local Y and target Y in the original lateral frame.
- */
-export function ftDisplayTargetGlobalY(globalY: FtTriple, siteY: FtTriple): FtTriple {
-  return ftTargetTripleY(globalY, siteY)
+/** On-screen global target Y is the approved Setting Out global Y. Site adjustment does not move it. */
+export function ftDisplayTargetGlobalY(globalY: FtTriple): FtTriple {
+  return { west: globalY.west, center: globalY.center, east: globalY.east }
 }
 
 function triplesEqual(left: FtTriple, right: FtTriple) {
@@ -450,7 +447,7 @@ export function approveFormTraveller(input: {
     siteY: readTriple(input.siteY),
     wetConcreteZ: readTriple(input.wetConcreteZ),
     targetZ: ftTargetTripleZ(readTriple(input.settingOutZ), readTriple(input.siteZ), readTriple(input.wetConcreteZ)),
-    targetY: ftTargetTripleY(readTriple(input.settingOutY), readTriple(input.siteY)),
+    targetY: readTriple(input.settingOutY),
     approvedAt,
   }
   const current = normalizeFormTraveller(input.state)

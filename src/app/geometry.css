@@ -3490,7 +3490,7 @@ body {
   width: 100%;
   min-width: 0;
   display: grid;
-  grid-template-columns: minmax(0, 20fr) minmax(0, 40fr) minmax(0, 40fr);
+  grid-template-columns: minmax(250px, 20fr) minmax(0, 42fr) minmax(320px, 38fr);
   gap: 8px;
   padding: 8px;
   overflow: visible;
@@ -3668,37 +3668,6 @@ body {
   overflow: visible;
 }
 
-.ft-preview-drawing {
-  flex: 0 0 auto;
-  padding: 8px 8px 0;
-  display: flex;
-  align-items: stretch;
-  justify-content: center;
-  overflow: visible;
-  width: 100%;
-  box-sizing: border-box;
-}
-
-.ft-preview-drawing-frame {
-  flex: 0 0 auto;
-  max-width: 100%;
-  min-width: 0;
-  width: 100%;
-}
-
-.ft-preview-drawing .ft-figure {
-  width: 100%;
-  max-width: 100%;
-  margin: 0;
-}
-
-.ft-preview-drawing .ft-figure img {
-  width: 100%;
-  height: auto;
-  display: block;
-  vertical-align: top;
-}
-
 .ft-block-body {
   padding: 6px 8px 8px;
 }
@@ -3716,7 +3685,6 @@ body {
   overflow: visible;
   display: block;
   padding: 8px;
-  border-top: 1px solid #e0e6ef;
 }
 
 .ft-preview-frame {
@@ -3966,19 +3934,19 @@ body {
   width: 100%;
   margin-bottom: 6px;
   table-layout: fixed;
-  font-size: 12.5px;
+  font-size: 11px;
   font-variant-numeric: tabular-nums lining-nums;
 }
 
-.ft-col-item { width: 21%; }
-.ft-col-desc { width: 19%; }
+.ft-col-item { width: 17%; }
+.ft-col-desc { width: 16%; }
 .ft-col-unit { width: 7%; }
-.ft-col-side { width: 17.67%; }
+.ft-col-side { width: 20%; }
 
 .ft-table th,
 .ft-table td {
   border: 1px solid #D5DDE6;
-  padding: 4px 5px;
+  padding: 3px 1px;
   text-align: center;
   vertical-align: middle;
   line-height: 1.35;
@@ -3986,7 +3954,7 @@ body {
   box-shadow: none;
 }
 
-.ft-table .ft-item { white-space: normal; overflow-wrap: anywhere; }
+.ft-table .ft-item { white-space: normal; overflow-wrap: normal; word-break: normal; }
 
 .ft-table td {
   white-space: nowrap;
@@ -4453,6 +4421,8 @@ body {
     overflow: visible;
     min-height: auto;
   }
+  .ft-main { overflow-x: auto; }
+  .ft-table { min-width: 560px; }
   .ft-fields { overflow: visible; }
   .ft-preview-fit {
     display: block;

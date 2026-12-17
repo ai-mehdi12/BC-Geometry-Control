@@ -261,7 +261,6 @@ function sideLabel(side: (typeof SIDES)[number]) {
 function savedValueMessage(record: FtRecord) {
   for (const side of SIDES) {
     if (record.siteZ[side] == null) return `Site Adjustment Z for ${sideLabel(side)} is required before approval.`
-    if (record.siteY[side] == null) return `Site Adjustment Y for ${sideLabel(side)} is required before approval.`
     if (record.wetConcreteZ[side] == null) return `F/T Deflection by WC for ${sideLabel(side)} is required before approval.`
     if (record.targetZ[side] == null) return `F/T Setting Target Z for ${sideLabel(side)} is not available.`
     if (record.targetY[side] == null) return `F/T Setting Target Y for ${sideLabel(side)} is not available.`
