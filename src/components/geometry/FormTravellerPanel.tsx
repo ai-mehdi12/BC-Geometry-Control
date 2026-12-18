@@ -721,7 +721,7 @@ export function FormTravellerPanel({
               </tr>
               <tr className="ft-edit">
                 <th className="ft-item">F/T Deflection by WC</th>
-                <td>Vertical (Z)</td>
+                <td>Z</td>
                 <td>mm</td>
                 {SIDES.map((side) => <td key={side}><CorrectionInput key={`${nextId}-wetZ-${side}`} disabled={inputsLocked} value={shownWetZ[side]} onValue={(value) => writeDraft({ wetConcreteZ: { ...shownWetZ, [side]: value } })} /></td>)}
               </tr>

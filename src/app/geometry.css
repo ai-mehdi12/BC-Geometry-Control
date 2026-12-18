@@ -2702,6 +2702,7 @@ body {
   min-width: var(--er-item);
   background: #eaf3ff;
   font-weight: 700;
+  text-align: left;
   box-shadow: 1px 0 0 #c5cdd8;
 }
 
