@@ -236,9 +236,6 @@ export function ControlLineTable({ readOnly = false, labels, ids, localX, elevat
           </tbody>
         </table>
       </div>
-      <p className="note">
-        Camber is in millimeters and is the only numeric row you can edit. Survey Stage selection is the Target Stage shown for that segment on Cast &amp; Survey. Apply saves it. Control Line = Deflection + Camber. Paste a tab-separated camber row from Excel. Blank camber cells stay blank. X, elevation, node numbers, and control lines are read-only.
-      </p>
     </div>
   )
 }

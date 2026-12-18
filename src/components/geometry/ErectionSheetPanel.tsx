@@ -139,7 +139,6 @@ export function ErectionSheetPanel({
       {selection.notice ? <p className="note scope-note">{selection.notice}</p> : <div className="erection-divider" />}
       {selection.notice ? null : <div className="erection-main">
         <p className="note">Project: {projectName || "—"} · Package: {packageName || "—"} · BCM: {bcmLabel || "—"}</p>
-        <p className="note">Station and theoretical elevation stay visible from the approved geometry. Control line, target coordinates, survey coordinates, erection error, temperature, survey date, and construction stage appear after Submit Survey. Rows 4–6 use the global X/Y/Z saved with each survey submission. Each segment shows its one saved survey record.</p>
         <div className="erection-coord-block">
           <div className="erection-coord-title">
             <h2>Geometry Control Sheet — Erection Control and Survey History</h2>

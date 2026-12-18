@@ -357,7 +357,6 @@ export function GeometryApp() {
   const [tab, setTab] = useState<Tab>("alignment")
   const [castingTab, setCastingTab] = useState<CastingTab>("setting-out")
   const [mode, setMode] = useState("ip")
-  const [legend, setLegend] = useState("Red profile · blue level, station, and transition line")
   const [paint, setPaint] = useState(0)
   const planRef = useRef<CanvasHandle>(null)
   const profileRef = useRef<CanvasHandle>(null)
@@ -529,10 +528,6 @@ export function GeometryApp() {
       }
       planRef.current?.draw()
       profileRef.current?.draw()
-      const scales = profileRef.current?.scales() ?? { x: 1, y: 1 }
-      const ratio = scales.x > 0 ? Math.max(1, Math.round(scales.y / scales.x)) : 20
-      const next = `Red profile · vertical scale ×${ratio} · blue transition line at each PVI`
-      setLegend((prev) => (prev === next ? prev : next))
     } else if (tab === "span") {
       if (fit.current.span && current.applied) {
         const placed = view.spanLayout.piers.filter((pier: { x: number }) => Number.isFinite(pier.x))
@@ -1551,7 +1546,7 @@ export function GeometryApp() {
                   }
                 }}
               />
-              <span className="note">The alignment layer should be named geocon. DWG and DXF are read in this browser.</span>
+              <span className="note">The layer should be named &quot;geocon&quot;</span>
             </div>
             {canEdit ? (
               <div className="mode">
@@ -1600,7 +1595,7 @@ export function GeometryApp() {
             </div>
           </div>
           <div className="pane canvas-pane">
-            <div className="legend">Red centerline · green radius · one row for each break point</div>
+            <div className="legend">Horizontal Alignment</div>
             <CanvasFrame
               ref={planRef}
               equal
@@ -1641,7 +1636,7 @@ export function GeometryApp() {
             </div>
           </div>
           <div className="pane canvas-pane">
-            <div className="legend" id="profile-legend">{legend}</div>
+            <div className="legend" id="profile-legend">Vertical Alignment</div>
             <CanvasFrame
               ref={profileRef}
               equal={false}
@@ -1735,7 +1730,7 @@ export function GeometryApp() {
             ) : null}
           </div>
           <div className="pane canvas-pane">
-            <div className="legend">Red centerline · blue pier name</div>
+            <div className="legend">Horizontal Alignment</div>
             <CanvasFrame
               ref={spanPlanRef}
               equal
@@ -1751,7 +1746,7 @@ export function GeometryApp() {
             />
           </div>
           <div className="pane canvas-pane">
-            <div className="legend">Pier global elevation</div>
+            <div className="legend">Vertical Alignment</div>
             <CanvasFrame
               ref={spanProfileRef}
               equal={false}
@@ -1804,7 +1799,6 @@ export function GeometryApp() {
                 onValue={(endGap) => change(putGroup(state, form, { ...form.group, edited: form.group.edited, segments: form.segments.map((segment) => ({ ...segment })), endGap }), undefined, "segment")}
               />
             </div>
-            <p className="note">Each BCM pier group has its own End Gap, saved independently using Apply. Method B applies the Gap at the first and final nodes only. Intermediate node stations are calculated from cumulative segment lengths. Check First on a casting reference node. Other nodes keep the local tangent until a reference is selected. Apply saves that choice for this BCM only.</p>
             {referenceNotes.map((note) => <p className="note" key={note}>{note}</p>)}
             {state.segment.gapReview ? <p className="note">{state.segment.gapReview}</p> : null}
             <div className="segment-length-title">
@@ -2013,9 +2007,6 @@ export function GeometryApp() {
               <label htmlFor="defl-bcm">BCM Length (m)</label>
               <input id="defl-bcm" readOnly value={fmt(deflectionView.segmentLayout.bcmLength, 3)} />
             </div>
-            <p className="note">
-              Segment labels, X, and theoretical elevations come from the approved Method B nodes for this pier group. Node numbers and vertical deflections (mm) are entered here.
-            </p>
             {deflectionReview ? <p className="note">{deflectionReview}</p> : null}
             {deflectionColumns.length ? (
               <ConstructionDeflectionTable
@@ -2074,9 +2065,6 @@ export function GeometryApp() {
               <label htmlFor="ctrl-bcm">BCM Length (m)</label>
               <input id="ctrl-bcm" readOnly value={fmt(controlView.segmentLayout.bcmLength, 3)} />
             </div>
-            <p className="note">
-              Segment labels, X, theoretical elevations, and node numbers come from the approved Segment and Construction Stage Deflection data for this BCM. Camber is entered here.
-            </p>
             {controlTable.approvalMessage ? <p className="note">{controlTable.approvalMessage}</p> : null}
             {controlTable.review ? <p className="note">{controlTable.review}</p> : null}
             {controlReference.labels.length ? (

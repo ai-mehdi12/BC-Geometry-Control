@@ -422,9 +422,6 @@ export function ConstructionDeflectionTable({ readOnly = false, labels, localX, 
           </tbody>
         </table>
       </div>
-      <p className="note">
-        X (m) and Theoretical Elevation (m) come from the approved Method B node positions. Deflections are in millimeters. Paste tab-separated blocks from Excel into node or stage cells. Blank cells stay empty.
-      </p>
     </div>
   )
 }

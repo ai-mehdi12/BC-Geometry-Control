@@ -174,7 +174,6 @@ export function SettingOutPanel({
             </>
           ) : null}
         </div>
-        <p className="note">The coordinate table uses the approved elevation adjustment for this BCM and the approved camber of each node. Global X and Y match the Segment control points. Local X is the Method B X (m) from Construction Stage Deflection for each node (Center, East, and West share it). Local Y follows the Segment Reference Node for each row: the reference node&apos;s Center is Y = 0 and +Y is the alignment left normal at that reference (toward East). Dependent nodes keep their lateral offset on curved alignments. Z is the same in Local and Global.</p>
         {table.notes.length ? <div className="setting-out-notes">{table.notes.map((note) => <p className="note" key={note}>{note}</p>)}</div> : null}
         <div className="setting-out-coord-block points-block">
           <div className="setting-out-coord-title">
